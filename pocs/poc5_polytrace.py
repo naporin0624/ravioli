@@ -337,8 +337,9 @@ DEFAULT_BANDS = 8
 DEFAULT_SPREAD = 1.0
 DEFAULT_LFO_RATE = 0.98  # Genovese の採用値
 DEFAULT_LFO_DEPTH = 0.21  # Genovese の採用値
-DEFAULT_TOLERANCE = 2.0
-DEFAULT_WORKING_WIDTH = 320
+DEFAULT_TOLERANCE = 3.0
+DEFAULT_WORKING_WIDTH = 120
+DEFAULT_MODE = Mode.VIDEO
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
 SYPHON_SERVER_NAME = "web-cam-mask-poc5"
@@ -352,7 +353,7 @@ class PolytraceParams:
     lfo_rate: float = DEFAULT_LFO_RATE
     lfo_depth: float = DEFAULT_LFO_DEPTH
     tolerance: float = DEFAULT_TOLERANCE
-    mode: Mode = Mode.FILL
+    mode: Mode = DEFAULT_MODE
     working_width: int = DEFAULT_WORKING_WIDTH
     gate_to_persons: bool = True
     explode: float = 0.0
@@ -554,7 +555,7 @@ def _build_parser() -> argparse.ArgumentParser:
     preview = sub.add_parser("preview", help="静止画にエフェクトを適用して書き出す")
     preview.add_argument("--image", required=True)
     preview.add_argument("--out", required=True)
-    preview.add_argument("--mode", choices=[m.value for m in Mode], default=Mode.FILL.value)
+    preview.add_argument("--mode", choices=[m.value for m in Mode], default=DEFAULT_MODE.value)
     preview.add_argument("--bands", type=int, default=DEFAULT_BANDS)
     preview.add_argument("--spread", type=float, default=DEFAULT_SPREAD)
     preview.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE)
@@ -570,7 +571,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     live = sub.add_parser("live", help="カメラ → polytrace → Syphon 出力")
     live.add_argument("--camera", type=int, default=0)
-    live.add_argument("--mode", choices=[m.value for m in Mode], default=Mode.FILL.value)
+    live.add_argument("--mode", choices=[m.value for m in Mode], default=DEFAULT_MODE.value)
     live.add_argument("--duration", type=float, default=30.0)
     live.add_argument("--explode", type=float, default=0.0)
     live.add_argument("--rotate", type=float, default=0.0)
