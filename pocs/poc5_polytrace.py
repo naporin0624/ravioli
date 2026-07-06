@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import StrEnum
+from typing import assert_never
 
 import cv2
 import mapbox_earcut
@@ -202,3 +204,57 @@ def apply_shatter(
     out[:, 0] = soup[:, 2] + rel_x * cos_a - rel_y * sin_a + np.cos(seed * 2.0 * np.pi) * spread
     out[:, 1] = soup[:, 3] + rel_x * sin_a + rel_y * cos_a + np.sin(seed * 2.0 * np.pi) * spread
     return out
+
+
+class Mode(StrEnum):
+    FILL = "fill"
+    WIRE = "wire"
+    VIDEO = "video"
+
+
+WIRE_THICKNESS_PX = 1
+
+
+def _triangle_color(
+    mode: Mode, band: int, seed: float, centroid_px: tuple[int, int], source_bgr: MatLike
+) -> ColorBGR:
+    match mode:
+        case Mode.FILL | Mode.WIRE:
+            return fill_color(band, seed)
+        case Mode.VIDEO:
+            cx, cy = centroid_px
+            b, g, r = source_bgr[cy, cx]
+            return video_color((int(b), int(g), int(r)), seed)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def render_soup(
+    canvas: MatLike,
+    soup: npt.NDArray[np.float32],
+    mode: Mode,
+    source_bgr: MatLike,
+) -> None:
+    if soup.size == 0:
+        return
+    height, width = canvas.shape[:2]
+    tris = soup.reshape(-1, 3, FLOATS_PER_VERTEX)
+    scale = np.array([width, height], dtype=np.float32)
+    points = (tris[:, :, 0:2] * scale).astype(np.int32)  # (T, 3, 2) 出力解像度 px
+    centroids = np.clip(
+        (tris[:, 0, 2:4] * scale).astype(np.int32),
+        0,
+        np.array([width - 1, height - 1]),
+    )
+    for t in range(len(tris)):
+        band = int(tris[t, 0, 5])
+        seed = float(tris[t, 0, 4])
+        centroid_px = (int(centroids[t, 0]), int(centroids[t, 1]))
+        color = _triangle_color(mode, band, seed, centroid_px, source_bgr)
+        match mode:
+            case Mode.WIRE:
+                cv2.polylines(canvas, [points[t]], True, color, WIRE_THICKNESS_PX, cv2.LINE_AA)
+            case Mode.FILL | Mode.VIDEO:
+                cv2.fillPoly(canvas, [points[t]], color, cv2.LINE_AA)
+            case _ as unreachable:
+                assert_never(unreachable)

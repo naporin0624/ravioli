@@ -5,12 +5,14 @@ import pytest
 from poc5_polytrace import (
     FLOATS_PER_VERTEX,
     PALETTE_BGR,
+    Mode,
     PolygonWithHoles,
     apply_shatter,
     band_polygons,
     build_soup,
     compute_thresholds,
     fill_color,
+    render_soup,
     seed_of,
     to_luminance,
     triangulate_band,
@@ -220,3 +222,43 @@ class TestApplyShatter:
     def test_empty_soup_passthrough(self) -> None:
         empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
         assert apply_shatter(empty, 1.0, 0.5, 0.5, 0.5).shape == (0, FLOATS_PER_VERTEX)
+
+
+def _full_canvas_soup() -> np.ndarray:
+    # キャンバス全面を覆う 2 三角形(正規化座標)
+    outer = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], dtype=np.float32)
+    soup, _ = triangulate_band(
+        [PolygonWithHoles(outer=outer, holes=())], band=1, inv_w=0.1, inv_h=0.1, seed_base=0
+    )
+    return soup
+
+
+class TestRenderSoup:
+    def test_fill_paints_interior(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.zeros((64, 64, 3), dtype=np.uint8)
+        render_soup(canvas, _full_canvas_soup(), Mode.FILL, source)
+        assert int(canvas[32, 32].sum()) > 0  # 中央が塗られている
+
+    def test_wire_leaves_interior_black(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.zeros((64, 64, 3), dtype=np.uint8)
+        render_soup(canvas, _full_canvas_soup(), Mode.WIRE, source)
+        assert int(canvas.sum()) > 0  # 線は描かれる
+        # 対角線・外周から離れた点は塗られない
+        assert int(canvas[16, 40].sum()) == 0
+
+    def test_video_uses_source_centroid_color(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.full((64, 64, 3), 200, dtype=np.uint8)
+        soup = _full_canvas_soup()
+        render_soup(canvas, soup, Mode.VIDEO, source)
+        seed = float(soup[0, 4])
+        expected = int(200 * (0.7 + 0.3 * seed))
+        assert abs(int(canvas[32, 16, 0]) - expected) <= 1
+
+    def test_empty_soup_is_noop(self) -> None:
+        canvas = np.zeros((8, 8, 3), dtype=np.uint8)
+        empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+        render_soup(canvas, empty, Mode.FILL, canvas.copy())
+        assert int(canvas.sum()) == 0
