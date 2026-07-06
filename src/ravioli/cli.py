@@ -11,9 +11,6 @@ from ravioli.core import (
     CameraSource,
     PersonSegmenter,
     PipelineConfig,
-    SyphonSink,
-    UnsupportedPlatform,
-    create_sink,
     format_webcam_line,
     list_webcams,
     open_camera,
@@ -39,6 +36,12 @@ from ravioli.core.effects.polytrace import (
 )
 from ravioli.core.frames import Rotation
 from ravioli.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
+from ravioli.core.sink import (
+    SpoutSink,
+    SyphonSink,
+    UnsupportedPlatform,
+    create_sink,
+)
 from ravioli.webcam_select import (
     CameraSelected,
     NoWebcamsAvailable,
@@ -97,7 +100,7 @@ def _run_headless(config: PipelineConfig, camera_fps: float) -> int:
             case UnsupportedPlatform(platform=platform):
                 typer.echo(f"unsupported platform: {platform}", err=True)
                 return 1
-            case SyphonSink() as sink:
+            case SyphonSink() | SpoutSink() as sink:
                 pass
             case _ as unreachable:
                 assert_never(unreachable)

@@ -95,20 +95,98 @@ class SyphonSink:
         self._server.stop()
 
 
+class SpoutSenderLike(Protocol):
+    """The slice of SpoutGL.SpoutSender surface this module relies on.
+
+    Method names mirror SpoutGL's pybind bindings (camelCase) so a real
+    SpoutSender structurally satisfies this Protocol.
+    """
+
+    def setSenderName(self, name: str) -> None: ...
+
+    def createOpenGL(self) -> bool: ...
+
+    def sendImage(
+        self,
+        pixels: RgbaFrame,
+        width: int,
+        height: int,
+        gl_format: int,
+        invert: bool,
+        host_fbo: int,
+    ) -> bool: ...
+
+    def releaseSender(self) -> None: ...
+
+    def closeOpenGL(self) -> bool: ...
+
+
+class SpoutSink:
+    """Publishes RGBA frames to a Spout sender via SpoutGL sendImage.
+
+    The WGL context (created by the caller via createOpenGL) has thread
+    affinity, so publish() must run on the same thread that built the sender.
+    gl_format is resolved once at construction to avoid importing SpoutGL per
+    frame; invert is the sendImage bInvert flag: False keeps a top-left-origin
+    RGBA frame upright in a Spout receiver.
+    """
+
+    def __init__(
+        self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False
+    ) -> None:
+        self._sender = sender
+        self._gl_format = gl_format
+        self._invert = invert
+
+    def publish(self, frame_rgba: RgbaFrame) -> None:
+        height, width = frame_rgba.shape[0], frame_rgba.shape[1]
+        self._sender.sendImage(
+            frame_rgba, width, height, self._gl_format, self._invert, 0
+        )
+
+    def close(self) -> None:
+        self._sender.releaseSender()
+        self._sender.closeOpenGL()
+
+
 @dataclass(frozen=True)
 class UnsupportedPlatform:
     platform: str
 
 
-type SinkCreateResult = SyphonSink | UnsupportedPlatform
+type SinkCreateResult = SyphonSink | SpoutSink | UnsupportedPlatform
+
+
+# SpoutGL は win32-only。macOS では未インストールなので import に reportMissingImports、
+# Windows では resolve するがスタブ無しで reportMissingTypeStubs が出る。両方を ignore して
+# どちらの OS でも pyright green にする(reportUnnecessaryTypeIgnoreComment は off なので、
+# 片方の rule が発火しないプラットフォームでも unnecessary 警告は出ない — 実測確認済み)。
+def _open_spout_sink(server_name: str, *, invert: bool) -> SpoutSink:
+    import SpoutGL  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
+
+    sender = SpoutGL.SpoutSender()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    # createOpenGL は sendImage の前に、publish と同じスレッド上で呼ぶ必要がある。
+    if not sender.createOpenGL():  # pyright: ignore[reportUnknownMemberType]
+        sender.closeOpenGL()  # pyright: ignore[reportUnknownMemberType]
+        raise RuntimeError(
+            "SpoutGL createOpenGL() failed: no usable OpenGL/WGL context. "
+            "Spout output is unavailable on this machine."
+        )
+    sender.setSenderName(server_name)  # pyright: ignore[reportUnknownMemberType]
+    gl_rgba: int = SpoutGL.enums.GL_RGBA  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    return SpoutSink(sender=sender, gl_format=gl_rgba, invert=invert)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def create_sink(
     server_name: str, *, flip: bool = True, platform: str = sys.platform
 ) -> SinkCreateResult:
-    if platform != "darwin":
-        return UnsupportedPlatform(platform=platform)
-    from syphon import SyphonMetalServer  # pyright: ignore[reportMissingTypeStubs]
+    if platform == "darwin":
+        from syphon import SyphonMetalServer  # pyright: ignore[reportMissingTypeStubs]
 
-    server = SyphonMetalServer(server_name)
-    return SyphonSink(server=server, flip=flip)
+        server = SyphonMetalServer(server_name)
+        return SyphonSink(server=server, flip=flip)
+    if platform == "win32":
+        # flip(=Syphon 基準の「正立にする」) を Spout の bInvert 意味へ変換。
+        # PoC6 で invert=False が正立と確定 → flip=True を invert=False に対応させる。
+        return _open_spout_sink(server_name, invert=not flip)
+    return UnsupportedPlatform(platform=platform)
