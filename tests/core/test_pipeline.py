@@ -222,6 +222,25 @@ class TestRunPipeline:
         assert code == 0
         assert len(sink.published) > 5
 
+    def test_notify_storm_does_not_break_render_fps_ceiling(self) -> None:
+        # notify 嵐での天井検証: capture が delay_s=0.005 (~200 notify/s) というきわめて
+        # 速いペースで new-frame notify を出し続けても、render_fps=20 の tick 間隔自体は
+        # 破れてはならない。修正前は単発の cond.wait(wait_s) が期限を再チェックせずに
+        # publish していたため、notify 側のレートに張り付いて ~100 publish 相当まで
+        # 自走していた(実測: render-fps=30 指定で ~40fps)。ここでは供給フレーム数を
+        # 多めに取り、走行時間 ~0.5s の間 capture を生かし続ける。
+        sink = RecordingSink()
+        source = CameraSource(capture=PacedCaptureDevice(_frames(150), delay_s=0.005))
+        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=20.0)
+
+        code = run_pipeline(config, source, sink, segmenter=None)
+
+        assert code == 0
+        # render_fps=20 かつ生存 ~0.5〜0.75s → 理論上限は 10〜15 publish 程度。CI の
+        # 揺らぎに広く余裕を持たせても、notify 嵐に張り付く不具合(修正前は ~100〜150
+        # 相当)とは一桁違う水準になるはずなので 20 を天井に据える。
+        assert len(sink.published) <= 20
+
     def test_invalid_render_fps_raises_value_error(self) -> None:
         config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=0.0)
 

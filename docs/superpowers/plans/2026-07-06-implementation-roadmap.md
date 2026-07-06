@@ -173,7 +173,7 @@ frames=1456 fps=59.9 fx=1.6ms seg_hz=22.3
 rotate/jitter は CLI オプションとして未露出(`PolytraceParams` の内部フィールドのみ)のため、`_run_headless` を直接呼ぶスクリプトで `rotate=1.0, jitter=0.5` を指定して検証(gate=True、実人物検出下)。
 
 - **render_fps=60(既定)**: 実行中ずっと人物を検出(tris 30〜236 で変動)、fx 2.7〜8.7ms(60Hz 予算 16.6ms に対し十分な余裕)。周期ログ約150行、全て57.3〜60.7の範囲で安定。`frames=16818 fps=59.9 fx=3.6ms seg_hz=22.8`。
-- **render_fps=30 指定**: 名目ターゲット30に対し実測は不安定(瞬間値14.4〜58.4、生涯平均は`fps=40.0`と30を上回った)。原因の推定: capture/seg スレッドの notify がスケジュール tick より高頻度に発生する場合、render loop の early-wake(`cond.wait` が早期リターンした後も無条件に process_frame+publish する実装)が名目間隔を超えて追加描画を行いうるため。既存レビューでは「early-wake は intra-slot jitter であり rate inflation ではない」と判断されていたが、**render_fps が notify 頻度より低い場合には超過し得る**ことを示す観察 — 本タスクの深掘り・修正対象外として記録のみ行う。
+- **render_fps=30 指定**: 名目ターゲット30に対し実測は不安定(瞬間値14.4〜58.4、生涯平均は`fps=40.0`と30を上回った)。当初は観察のみ記録し深掘り・修正対象外としていたが、後日レビューで根本原因を特定・修正済み: `run_pipeline` の tick 待機が単発の `cond.wait(wait_s)` で、capture(30Hz)/seg(~22Hz)いずれの notify で起きても期限を再チェックせず即 publish していたため、両者を合わせた notify 頻度が render_fps を上回ると notify レートに張り付いていた(render-fps=30 → 実測 ~40fps)。修正は `cond.wait` を「残り時間を再計算しながら期限まで/stop 信号(seg 死亡・capture 停止)まで回し続ける」述語ループに置き換え、render_fps を真の amortized ceiling として保証するようにした(`src/web_cam_mask/core/pipeline.py`)。回帰テスト `test_notify_storm_does_not_break_render_fps_ceiling`(`tests/core/test_pipeline.py`)で notify 嵐下でも publish 数が render_fps 相当の上限を超えないことを検証している。
 - 定性的結論: render_fps=60 は 30fps カメラ上限・実人物マスク・rotate/jitter 併用でも周期ログが 55 以上で崩れず安定持続する一方、render_fps を下げると(このコードパスでは)必ずしも綺麗に「粗く」ならず、通知駆動の描画がむしろ振れ幅を生む — 60Hz を既定にする設計判断を補強する観察として記録。
 
 ### 60fps 化ゴール判定

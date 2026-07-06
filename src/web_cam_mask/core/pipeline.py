@@ -204,14 +204,20 @@ def run_pipeline(
     try:
         while True:
             now = time.monotonic()
-            wait_s = next_tick - now
-            if wait_s > 0:
+            if next_tick > now:
                 with state.cond:
-                    # stop 系(seg 死亡/capture 停止)や新フレーム到着の notify で早く起き
-                    # うるが、tick 間隔自体は崩れない: 次の next_tick は起床時刻ではなく
-                    # 元の予定(next_tick + interval)から算出するので、早起きは「その時点
-                    # の最新状態を早めに描く」だけで済む。
-                    state.cond.wait(wait_s)
+                    # capture(30Hz)/seg(~22Hz)の notify は毎回 wait を起こすが、ここでは
+                    # 起きるたびに残り時間を再計算して再度 wait し直す — 1 回の notify で
+                    # 即座に publish してしまうと render_fps を超えて自走するため
+                    # (実測: render-fps=30 指定で ~40fps に張り付く不具合があった)。
+                    # stop 系(seg 死亡/capture 停止)の notify だけは述語を False にして
+                    # 早期に break できるようにする。
+                    while (
+                        not state.seg_failed
+                        and state.capture_stopped is None
+                        and (remaining := next_tick - time.monotonic()) > 0
+                    ):
+                        state.cond.wait(remaining)
             # 遅延時のスパイラル防止: 1 tick 分までしか「巻き戻し」を許さない。これがない
             # と、一度 fx が重くて tick を大きく踏み外した場合、以降ずっと間隔ゼロで
             # バーストし続けてしまう。

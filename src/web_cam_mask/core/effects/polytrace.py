@@ -343,8 +343,12 @@ def _fill_canvas(height: int, width: int) -> MatLike:
     ループになり 1080p で 22ms 前後かかっていた(プロファイル実測)。同じ
     (height, width) が毎フレーム繰り返されるフレームサイズ固定のストリームでは、
     定数塗り潰し画像を使い回す cv2.copyTo が同じ結果をほぼ無視できるコストで出す。
+    lru_cache で使い回す配列なので、呼び出し側が誤って書き込んで次回以降の呼び出しを
+    壊さないよう read-only にしておく(cv2.copyTo は src を読むだけなので影響しない)。
     """
-    return np.full((height, width, 3), COLOR_FILL_BGR, dtype=np.uint8)
+    canvas = np.full((height, width, 3), COLOR_FILL_BGR, dtype=np.uint8)
+    canvas.setflags(write=False)
+    return canvas
 
 
 DEFAULT_BANDS = 8
