@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import assert_never
+from typing import TYPE_CHECKING, assert_never
 
 import cv2
 import mapbox_earcut
@@ -22,6 +22,9 @@ import numpy.typing as npt
 import torch
 from cv2.typing import MatLike
 from ultralytics import YOLO
+
+if TYPE_CHECKING:
+    from web_cam_mask.core import CameraSource, SyphonSink
 
 ColorBGR = tuple[int, int, int]
 Loop = npt.NDArray[np.float32]
@@ -406,21 +409,7 @@ def _run_preview(args: argparse.Namespace) -> int:
 
 
 def _run_live(args: argparse.Namespace) -> int:
-    from web_cam_mask.core import (
-        CameraOpenFailed,
-        CameraSource,
-        EndOfStream,
-        FpsMeter,
-        FrameReady,
-        ReadFailed,
-        SyphonSink,
-        UnsupportedPlatform,
-        bgr_to_rgba,
-        create_sink,
-        open_camera,
-        read_frame,
-        release_source,
-    )
+    from web_cam_mask.core import CameraOpenFailed, CameraSource, open_camera, release_source
 
     opened = open_camera(args.camera)
     match opened:
@@ -432,16 +421,44 @@ def _run_live(args: argparse.Namespace) -> int:
         case _ as unreachable:
             assert_never(unreachable)
 
+    # Everything past this point (sink / segmenter construction included) may raise;
+    # the camera must be released on every path or it stays locked for other apps.
+    try:
+        return _run_live_publish(args, source)
+    finally:
+        release_source(source)
+
+
+def _run_live_publish(args: argparse.Namespace, source: CameraSource) -> int:
+    from web_cam_mask.core import SyphonSink, UnsupportedPlatform, create_sink
+
     sink_result = create_sink(SYPHON_SERVER_NAME, platform=sys.platform)
     match sink_result:
         case UnsupportedPlatform(platform=platform):
             print(f"unsupported platform: {platform}", file=sys.stderr)
-            release_source(source)
             return 1
         case SyphonSink() as sink:
             pass
         case _ as unreachable:
             assert_never(unreachable)
+
+    # Segmenter construction (YOLO weight load) happens inside _run_live_loop and may
+    # raise; the Syphon server must be stopped on every path or it stays registered.
+    try:
+        return _run_live_loop(args, source, sink)
+    finally:
+        sink.close()
+
+
+def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonSink) -> int:
+    from web_cam_mask.core import (
+        EndOfStream,
+        FpsMeter,
+        FrameReady,
+        ReadFailed,
+        bgr_to_rgba,
+        read_frame,
+    )
 
     params = PolytraceParams(
         mode=_parse_mode(args.mode),
@@ -459,49 +476,45 @@ def _run_live(args: argparse.Namespace) -> int:
     frames = 0
     frame_index = 0
 
-    try:
-        while time.monotonic() - started < args.duration:
-            frame_read = read_frame(source, frame_index=frame_index)
-            frame_index += 1
-            match frame_read:
-                case ReadFailed():
-                    failures += 1
-                    if failures >= MAX_CONSECUTIVE_READ_FAILURES:
-                        print("too many consecutive read failures", file=sys.stderr)
-                        break
-                    continue
-                case EndOfStream():
+    while time.monotonic() - started < args.duration:
+        frame_read = read_frame(source, frame_index=frame_index)
+        frame_index += 1
+        match frame_read:
+            case ReadFailed():
+                failures += 1
+                if failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                    print("too many consecutive read failures", file=sys.stderr)
                     break
-                case FrameReady(frame=frame_rgba):
-                    failures = 0
-                case _ as unreachable:
-                    assert_never(unreachable)
+                continue
+            case EndOfStream():
+                break
+            case FrameReady(frame=frame_rgba):
+                failures = 0
+            case _ as unreachable:
+                assert_never(unreachable)
 
-            # read_frame already hands back RGBA (core converts on capture); the
-            # polytrace pipeline works in BGR, so convert back before processing.
-            frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
-            now = time.monotonic() - started
-            mask: npt.NDArray[np.uint8] | None = None
-            if segmenter is not None:
-                t0 = time.perf_counter()
-                frame_h, frame_w = frame_bgr.shape[:2]
-                mask = segmenter.person_mask(
-                    frame_bgr, working_size(frame_w, frame_h, params.working_width)
-                )
-                seg_ms_total += (time.perf_counter() - t0) * 1000.0
-
+        # read_frame already hands back RGBA (core converts on capture); the
+        # polytrace pipeline works in BGR, so convert back before processing.
+        frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
+        now = time.monotonic() - started
+        mask: npt.NDArray[np.uint8] | None = None
+        if segmenter is not None:
             t0 = time.perf_counter()
-            out = process_frame(frame_bgr, params, mask, time_sec=now)
-            fx_ms_total += (time.perf_counter() - t0) * 1000.0
+            frame_h, frame_w = frame_bgr.shape[:2]
+            mask = segmenter.person_mask(
+                frame_bgr, working_size(frame_w, frame_h, params.working_width)
+            )
+            seg_ms_total += (time.perf_counter() - t0) * 1000.0
 
-            sink.publish(bgr_to_rgba(out))
-            frames += 1
-            interval_fps = meter.tick(time.monotonic())
-            if interval_fps is not None:
-                print(f"fps: {interval_fps:.1f}")
-    finally:
-        release_source(source)
-        sink.close()
+        t0 = time.perf_counter()
+        out = process_frame(frame_bgr, params, mask, time_sec=now)
+        fx_ms_total += (time.perf_counter() - t0) * 1000.0
+
+        sink.publish(bgr_to_rgba(out))
+        frames += 1
+        interval_fps = meter.tick(time.monotonic())
+        if interval_fps is not None:
+            print(f"fps: {interval_fps:.1f}")
 
     summary = meter.summary()
     if frames > 0:
