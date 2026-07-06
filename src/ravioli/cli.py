@@ -1,4 +1,4 @@
-"""web-cam-mask CLI: webcam listing and the headless mask pipeline."""
+"""ravioli CLI: webcam listing and the headless mask pipeline."""
 
 import sys
 from typing import Annotated, assert_never
@@ -6,7 +6,7 @@ from typing import Annotated, assert_never
 import cv2
 import typer
 
-from web_cam_mask.core import (
+from ravioli.core import (
     CameraOpenFailed,
     CameraSource,
     PersonSegmenter,
@@ -20,7 +20,7 @@ from web_cam_mask.core import (
     release_source,
     run_pipeline,
 )
-from web_cam_mask.core.effects.polytrace import (
+from ravioli.core.effects.polytrace import (
     DEFAULT_BANDS,
     DEFAULT_EFFECT_FPS,
     DEFAULT_LFO_DEPTH,
@@ -33,9 +33,9 @@ from web_cam_mask.core.effects.polytrace import (
     Mode,
     PolytraceParams,
 )
-from web_cam_mask.core.frames import Rotation
-from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
-from web_cam_mask.webcam_select import (
+from ravioli.core.frames import Rotation
+from ravioli.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
+from ravioli.webcam_select import (
     CameraSelected,
     NoWebcamsAvailable,
     SelectionCancelled,
@@ -46,7 +46,7 @@ from web_cam_mask.webcam_select import (
 
 app = typer.Typer(add_completion=False)
 
-DEFAULT_SERVER_NAME = "web-cam-mask"
+DEFAULT_SERVER_NAME = "ravioli"
 DEFAULT_CAMERA_FPS_REQUEST = 60.0  # ストレッチ目標。カメラ非対応なら黙って既定 fps
 
 

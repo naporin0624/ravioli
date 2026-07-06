@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from web_cam_mask.core.effects.polytrace import (
+from ravioli.core.effects.polytrace import (
     FILL_QUANTIZE_LEVELS,
     FLOATS_PER_VERTEX,
     PALETTE_BGR,

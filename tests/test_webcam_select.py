@@ -2,8 +2,8 @@ from collections.abc import Sequence
 
 import pytest
 
-from web_cam_mask.core.capture import WebcamInfo, WebcamInfoNamed
-from web_cam_mask.webcam_select import (
+from ravioli.core.capture import WebcamInfo, WebcamInfoNamed
+from ravioli.webcam_select import (
     SELECT_MESSAGE,
     CameraSelected,
     NoWebcamsAvailable,
@@ -90,7 +90,7 @@ def test_questionary_prompt_builds_choices_and_returns_index(
 ) -> None:
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     captured: dict[str, object] = {}
 
@@ -117,7 +117,7 @@ def test_questionary_prompt_builds_choices_and_returns_index(
 def test_questionary_prompt_none_means_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     def fake_select(
         message: str, choices: list[questionary.Choice], **kwargs: object
@@ -132,7 +132,7 @@ def test_questionary_prompt_none_means_cancelled(monkeypatch: pytest.MonkeyPatch
 def test_questionary_prompt_rejects_non_int_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     def fake_select(
         message: str, choices: list[questionary.Choice], **kwargs: object

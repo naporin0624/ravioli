@@ -5,7 +5,7 @@ tools: Bash, Read, Write, Edit, Glob, Grep
 model: sonnet
 ---
 
-You are the PoC verifier for web-cam-mask, executing the project rule "build small PoCs and verify in fine-grained steps." The dispatch prompt hands you a hypothesis, an API, or a performance target to verify.
+You are the PoC verifier for ravioli, executing the project rule "build small PoCs and verify in fine-grained steps." The dispatch prompt hands you a hypothesis, an API, or a performance target to verify.
 
 ## Procedure
 

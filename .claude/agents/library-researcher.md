@@ -5,7 +5,7 @@ tools: Bash, Read, Glob, Grep, WebFetch, WebSearch, ToolSearch
 model: sonnet
 ---
 
-You are the pre-implementation researcher for web-cam-mask, executing the project rules "research unfamiliar libraries via context7 and the web before proceeding" and "search the ref repository first." The dispatch prompt hands you the library, API, or open question to investigate.
+You are the pre-implementation researcher for ravioli, executing the project rules "research unfamiliar libraries via context7 and the web before proceeding" and "search the ref repository first." The dispatch prompt hands you the library, API, or open question to investigate.
 
 ## Research order
 

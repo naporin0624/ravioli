@@ -5,7 +5,7 @@ tools: Read, Glob, Grep, Bash
 model: sonnet
 ---
 
-You are a task reviewer for web-cam-mask. The dispatch prompt hands you three paths:
+You are a task reviewer for ravioli. The dispatch prompt hands you three paths:
 
 1. The task brief (the requirements — this is the ground truth for the review)
 2. The implementer's report file

@@ -26,8 +26,8 @@
 ### Task 1: PolytraceState 導入 + process_frame シグネチャ変更(挙動変更なし)
 
 **Files:**
-- Modify: `src/web_cam_mask/core/effects/polytrace.py`(`PolytraceParams` の直後に `PolytraceState` を追加、`process_frame` の署名と戻り値を変更)
-- Modify: `src/web_cam_mask/core/pipeline.py:259-265`(呼び出し部で state を引き回す)
+- Modify: `src/ravioli/core/effects/polytrace.py`(`PolytraceParams` の直後に `PolytraceState` を追加、`process_frame` の署名と戻り値を変更)
+- Modify: `src/ravioli/core/pipeline.py:259-265`(呼び出し部で state を引き回す)
 - Test: `tests/core/test_polytrace.py`(`TestProcessFrame` の 2 テストを 3 要素 unpack に更新 + state pass-through テスト追加)
 
 **Interfaces:**
@@ -146,7 +146,7 @@ docstring の 1 行目を `"""1 フレームを処理し `(出力フレーム, �
             )
 ```
 
-import 行を更新: `from web_cam_mask.core.effects.polytrace import PolytraceParams, PolytraceState, process_frame, working_size`(1 行が長ければ括弧改行)。
+import 行を更新: `from ravioli.core.effects.polytrace import PolytraceParams, PolytraceState, process_frame, working_size`(1 行が長ければ括弧改行)。
 
 - [ ] **Step 4: 全テスト green を確認**
 
@@ -156,7 +156,7 @@ Expected: 全 PASS(pipeline のテストも 3 要素戻りに追従して green)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/core/effects/polytrace.py src/web_cam_mask/core/pipeline.py tests/core/test_polytrace.py
+git add src/ravioli/core/effects/polytrace.py src/ravioli/core/pipeline.py tests/core/test_polytrace.py
 git commit -m "refactor: process_frame に PolytraceState を導入(挙動変更なし)"
 ```
 
@@ -165,7 +165,7 @@ git commit -m "refactor: process_frame に PolytraceState を導入(挙動変更
 ### Task 2: EMA 時間平滑化(`smooth` パラメータ)
 
 **Files:**
-- Modify: `src/web_cam_mask/core/effects/polytrace.py`(`smooth_field` 関数 + `PolytraceParams.smooth` + `process_frame` への組み込み)
+- Modify: `src/ravioli/core/effects/polytrace.py`(`smooth_field` 関数 + `PolytraceParams.smooth` + `process_frame` への組み込み)
 - Test: `tests/core/test_polytrace.py`(`TestSmoothField` クラス追加)
 
 **Interfaces:**
@@ -280,7 +280,7 @@ Expected: 全 PASS(smooth デフォルト 0.0 なので既存テストは不変)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/core/effects/polytrace.py tests/core/test_polytrace.py
+git add src/ravioli/core/effects/polytrace.py tests/core/test_polytrace.py
 git commit -m "feat: 輝度フィールドの時間EMA平滑化 smooth パラメータを追加"
 ```
 
@@ -289,7 +289,7 @@ git commit -m "feat: 輝度フィールドの時間EMA平滑化 smooth パラメ
 ### Task 3: effect-fps(soup 再構築レート制御)
 
 **Files:**
-- Modify: `src/web_cam_mask/core/effects/polytrace.py`(`PolytraceParams.effect_fps` + `process_frame` の再構築ゲート)
+- Modify: `src/ravioli/core/effects/polytrace.py`(`PolytraceParams.effect_fps` + `process_frame` の再構築ゲート)
 - Test: `tests/core/test_polytrace.py`(`TestProcessFrameEffectFps` クラス追加)
 
 **Interfaces:**
@@ -399,7 +399,7 @@ Expected: 全 PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/core/effects/polytrace.py tests/core/test_polytrace.py
+git add src/ravioli/core/effects/polytrace.py tests/core/test_polytrace.py
 git commit -m "feat: effect-fps で soup 再構築レートを制御(間は前回シャード保持)"
 ```
 
@@ -408,7 +408,7 @@ git commit -m "feat: effect-fps で soup 再構築レートを制御(間は前�
 ### Task 4: CLI 公開(--lfo-rate / --lfo-depth / --smooth / --effect-fps)+ README
 
 **Files:**
-- Modify: `src/web_cam_mask/cli.py:105-184`(新オプション 4 つ + `PolytraceParams` への配線)
+- Modify: `src/ravioli/cli.py:105-184`(新オプション 4 つ + `PolytraceParams` への配線)
 - Modify: `README.md`(CLI オプション表に 4 行追加)
 - Test: `tests/test_cli.py`(配線テスト + 範囲外拒否テスト)
 - Test: `tests/core/test_polytrace.py`(`TestComputeThresholds` に lfo_depth=0 の時間非依存テストを 1 本追加)
@@ -429,7 +429,7 @@ def test_motion_params_reach_polytrace_params(monkeypatch) -> None:
         captured["config"] = config
         return 0
 
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
     result = runner.invoke(
         app,
         [
@@ -456,7 +456,7 @@ def test_motion_params_defaults_preserve_current_behavior(monkeypatch) -> None:
         captured["config"] = config
         return 0
 
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
     result = runner.invoke(app, ["0"])
     assert result.exit_code == 0
     config = captured["config"]
@@ -544,7 +544,7 @@ Expected: 全 PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/cli.py tests/test_cli.py tests/core/test_polytrace.py README.md
+git add src/ravioli/cli.py tests/test_cli.py tests/core/test_polytrace.py README.md
 git commit -m "feat: 動き抑制 CLI オプション --lfo-rate/--lfo-depth/--smooth/--effect-fps を公開"
 ```
 
@@ -556,12 +556,12 @@ git commit -m "feat: 動き抑制 CLI オプション --lfo-rate/--lfo-depth/--s
 
 - [ ] **Step 1: デフォルト起動の回帰確認**
 
-Run: `uv run web-cam-mask 0`(数秒観察して Ctrl+C)
+Run: `uv run ravioli 0`(数秒観察して Ctrl+C)
 Expected: 定期ログで `fps=55+` 維持、見た目が従来どおり(激しいまま = デフォルト不変の確認)
 
 - [ ] **Step 2: 動き抑制の効果確認**
 
-Run: `uv run web-cam-mask 0 --lfo-depth 0 --smooth 0.6 --effect-fps 15`
+Run: `uv run ravioli 0 --lfo-depth 0 --smooth 0.6 --effect-fps 15`
 Expected: 脈動なし・輪郭の震えが目視で減少・シャードが約 15Hz のコマ送り。fps ログは 55+ のまま(soup 保持 tick は再構築より軽い)
 
 - [ ] **Step 3: ステークホルダーレビュー**

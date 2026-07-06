@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `web-cam-mask <id>` で「カメラ → 全人物 polytrace マスク → Syphon」が 30fps 必達(カメラ対応なら ~60fps)・無期限(Ctrl+C 終了)で回る headless アプリを core + CLI として完成させる。
+**Goal:** `ravioli <id>` で「カメラ → 全人物 polytrace マスク → Syphon」が 30fps 必達(カメラ対応なら ~60fps)・無期限(Ctrl+C 終了)で回る headless アプリを core + CLI として完成させる。
 
 **Architecture:** spec `docs/superpowers/specs/2026-07-06-phase1-core-cli-design.md` の 3 スレッド構成(capture / seg / render)。PoC 5(pocs/poc5_polytrace.py、**無変更で残す**)から effects/detection を core へ移植し、pipeline と CLI を新規実装。顔認識は作らない。duration パラメータは持たない。
 
-**Tech Stack:** Python 3.12 / uv / OpenCV / numpy / mapbox-earcut / ultralytics yolo11n-seg / torch(明示宣言化)/ typer / web_cam_mask.core(capture/frames/sink 既存)
+**Tech Stack:** Python 3.12 / uv / OpenCV / numpy / mapbox-earcut / ultralytics yolo11n-seg / torch(明示宣言化)/ typer / ravioli.core(capture/frames/sink 既存)
 
 ## Global Constraints
 
@@ -26,9 +26,9 @@
 
 **Files:**
 - Modify: `pyproject.toml`(uv add 経由)
-- Create: `src/web_cam_mask/core/detection.py`
+- Create: `src/ravioli/core/detection.py`
 - Create: `tests/core/test_detection.py`
-- Modify: `src/web_cam_mask/core/__init__.py`
+- Modify: `src/ravioli/core/__init__.py`
 
 **Interfaces:**
 - Consumes: なし
@@ -49,7 +49,7 @@ uv add torch
 ```python
 import numpy as np
 
-from web_cam_mask.core.detection import combine_person_masks, dilate_mask
+from ravioli.core.detection import combine_person_masks, dilate_mask
 
 
 class TestCombinePersonMasks:
@@ -95,11 +95,11 @@ class TestDilateMask:
 - [ ] **Step 3: red を確認**
 
 Run: `uv run pytest tests/core/test_detection.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'web_cam_mask.core.detection'`
+Expected: FAIL — `ModuleNotFoundError: No module named 'ravioli.core.detection'`
 
 - [ ] **Step 4: 実装**
 
-`src/web_cam_mask/core/detection.py` を新規作成:
+`src/ravioli/core/detection.py` を新規作成:
 
 1. pocs/poc5_polytrace.py の :272-275(定数 4 つ)、:278-287(`combine_person_masks`)、:298-331(`PersonSegmenter`、torch narrow・retina_masks・アスペクトガード込み)を**そのまま移す**。import は必要なもの(`cv2` / `numpy` / `numpy.typing` / `MatLike` / `torch` / `ultralytics.YOLO`)だけをこのモジュール先頭に置く。※ :290 の `gate_field` は移さない(Task 2 の effects 行き)
 2. 新規追加:
@@ -125,7 +125,7 @@ Expected: 全 PASS
 - [ ] **Step 6: Commit**
 
 ```bash
-git add pyproject.toml uv.lock src/web_cam_mask/core/detection.py src/web_cam_mask/core/__init__.py tests/core/test_detection.py
+git add pyproject.toml uv.lock src/ravioli/core/detection.py src/ravioli/core/__init__.py tests/core/test_detection.py
 git commit  # "Add core.detection: person segmentation and mask utilities"
 ```
 
@@ -134,8 +134,8 @@ git commit  # "Add core.detection: person segmentation and mask utilities"
 ### Task 2: core/effects/polytrace.py(純関数パイプライン移植)
 
 **Files:**
-- Create: `src/web_cam_mask/core/effects/__init__.py`
-- Create: `src/web_cam_mask/core/effects/polytrace.py`
+- Create: `src/ravioli/core/effects/__init__.py`
+- Create: `src/ravioli/core/effects/polytrace.py`
 - Create: `tests/core/test_polytrace.py`
 
 **Interfaces:**
@@ -146,29 +146,29 @@ git commit  # "Add core.detection: person segmentation and mask utilities"
 - [ ] **Step 1: failing test を書く**
 
 `tests/core/test_polytrace.py` を新規作成: tests/test_poc5.py から effect 面のテストを移植する。対象クラス: `TestComputeThresholds` `TestSeedOf` `TestColors` `TestToLuminance` `TestBandPolygons` `TestTriangulateBand` `TestBuildSoup` `TestApplyShatter` `TestRenderSoup` `TestGateField` `TestWorkingSize` `TestProcessFrame` とモジュールレベル helper(`_square_field` `_square_poly` `_sample_soup` `_person_like_frame` `_full_canvas_soup`)。変更点は 3 つだけ:
-1. import を `from web_cam_mask.core.effects.polytrace import (...)` に
+1. import を `from ravioli.core.effects.polytrace import (...)` に
 2. `TestProcessFrame` 内の `PolytraceParams(mode=Mode.FILL, gate_to_persons=...)` → `PolytraceParams(mode=Mode.FILL)`(フィールド削除の反映。gate の区別は `person_mask_work` の None/非 None で既に表現されている)
 3. `TestCombinePersonMasks` は移植しない(Task 1 で detection 側に移植済み)
 
 - [ ] **Step 2: red を確認**
 
 Run: `uv run pytest tests/core/test_polytrace.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'web_cam_mask.core.effects'`
+Expected: FAIL — `ModuleNotFoundError: No module named 'ravioli.core.effects'`
 
 - [ ] **Step 3: 実装(移植)**
 
-1. `src/web_cam_mask/core/effects/__init__.py`:
+1. `src/ravioli/core/effects/__init__.py`:
 
 ```python
 """Mask effects. Each effect module exposes params + process_frame."""
 ```
 
-2. `src/web_cam_mask/core/effects/polytrace.py`: pocs/poc5_polytrace.py の :1-269(型・定数・`compute_thresholds`〜`render_soup`)、:290-295(`gate_field`)、:334-342(`COLOR_FILL_BGR` と `DEFAULT_*`)、:350-395(`PolytraceParams` `working_size` `process_frame`)を**そのまま移す**。差分は以下のみ:
+2. `src/ravioli/core/effects/polytrace.py`: pocs/poc5_polytrace.py の :1-269(型・定数・`compute_thresholds`〜`render_soup`)、:290-295(`gate_field`)、:334-342(`COLOR_FILL_BGR` と `DEFAULT_*`)、:350-395(`PolytraceParams` `working_size` `process_frame`)を**そのまま移す**。差分は以下のみ:
    - モジュール docstring を「PolyTrace effect — 輝度バンド輪郭の earcut シャードメッシュ(移植元: PoC 5)」に
    - `PolytraceParams` から `gate_to_persons: bool = True` の 1 行を削除
    - CLI 面(:344-346 の live 定数、:398 以降の argparse / live / preview)は移さない
    - import は移した関数が使うものだけに整理
-3. `core/__init__.py` は触らない(effects はサブパッケージ経由 `from web_cam_mask.core.effects.polytrace import ...` で参照する。エフェクトが増える前提で名前空間を汚さない)
+3. `core/__init__.py` は触らない(effects はサブパッケージ経由 `from ravioli.core.effects.polytrace import ...` で参照する。エフェクトが増える前提で名前空間を汚さない)
 
 - [ ] **Step 4: green + 品質ゲート**
 
@@ -178,7 +178,7 @@ Expected: 全 PASS(tests/test_poc5.py も無退行)
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/core/effects tests/core/test_polytrace.py
+git add src/ravioli/core/effects tests/core/test_polytrace.py
 git commit  # "Add core.effects.polytrace: port PoC 5 effect pipeline"
 ```
 
@@ -187,12 +187,12 @@ git commit  # "Add core.effects.polytrace: port PoC 5 effect pipeline"
 ### Task 3: core/pipeline.py(3スレッド: capture / seg / render)
 
 **Files:**
-- Create: `src/web_cam_mask/core/pipeline.py`
+- Create: `src/ravioli/core/pipeline.py`
 - Create: `tests/core/test_pipeline.py`
-- Modify: `src/web_cam_mask/core/__init__.py`
+- Modify: `src/ravioli/core/__init__.py`
 
 **Interfaces:**
-- Consumes: `core.capture`(`FrameSource` `read_frame` `FrameReady` `ReadFailed` `EndOfStream` — read_frame は `frame_index` kwarg 必須、`FrameReady.frame` は **RGBA**)、`core.frames`(`FpsMeter(report_interval_s)` / `.tick(now)` / `.summary().mean_fps`、`bgr_to_rgba`)、`core.sink.FrameSink`(publish のシグネチャは実装前に `src/web_cam_mask/core/sink.py` を読んで確認)、`core.detection.dilate_mask`、`core.effects.polytrace`(`PolytraceParams` `process_frame` `working_size`)
+- Consumes: `core.capture`(`FrameSource` `read_frame` `FrameReady` `ReadFailed` `EndOfStream` — read_frame は `frame_index` kwarg 必須、`FrameReady.frame` は **RGBA**)、`core.frames`(`FpsMeter(report_interval_s)` / `.tick(now)` / `.summary().mean_fps`、`bgr_to_rgba`)、`core.sink.FrameSink`(publish のシグネチャは実装前に `src/ravioli/core/sink.py` を読んで確認)、`core.detection.dilate_mask`、`core.effects.polytrace`(`PolytraceParams` `process_frame` `working_size`)
 - Produces: `PipelineConfig`(frozen dataclass — **duration を持たない**)、`SegmenterLike`(Protocol)、`CaptureEnded` / `CaptureFailed`(frozen dataclass、`CaptureStopReason = CaptureEnded | CaptureFailed`)、`should_publish(gated: bool, mask: npt.NDArray[np.uint8] | None) -> bool`、`run_pipeline(config: PipelineConfig, source: FrameSource, sink: FrameSink, segmenter: SegmenterLike | None) -> int`、`MAX_CONSECUTIVE_READ_FAILURES = 30`、`DEFAULT_MASK_DILATE_PX = 2`
 
 - [ ] **Step 1: 純関数の failing test を書く**
@@ -202,7 +202,7 @@ git commit  # "Add core.effects.polytrace: port PoC 5 effect pipeline"
 ```python
 import numpy as np
 
-from web_cam_mask.core.pipeline import should_publish
+from ravioli.core.pipeline import should_publish
 
 
 class TestShouldPublish:
@@ -224,7 +224,7 @@ Expected: FAIL — ModuleNotFoundError
 
 - [ ] **Step 3: pipeline を実装**
 
-`src/web_cam_mask/core/pipeline.py`(下記が仕様。`sink.publish` / `FpsMeter` の正確な呼び出しは core を読んで合わせること):
+`src/ravioli/core/pipeline.py`(下記が仕様。`sink.publish` / `FpsMeter` の正確な呼び出しは core を読んで合わせること):
 
 ```python
 """Threaded mask pipeline: capture / segmentation / render, all latest-wins.
@@ -249,17 +249,17 @@ import numpy as np
 import numpy.typing as npt
 from cv2.typing import MatLike
 
-from web_cam_mask.core.capture import (
+from ravioli.core.capture import (
     EndOfStream,
     FrameReady,
     FrameSource,
     ReadFailed,
     read_frame,
 )
-from web_cam_mask.core.detection import dilate_mask
-from web_cam_mask.core.effects.polytrace import PolytraceParams, process_frame, working_size
-from web_cam_mask.core.frames import FpsMeter, bgr_to_rgba
-from web_cam_mask.core.sink import FrameSink
+from ravioli.core.detection import dilate_mask
+from ravioli.core.effects.polytrace import PolytraceParams, process_frame, working_size
+from ravioli.core.frames import FpsMeter, bgr_to_rgba
+from ravioli.core.sink import FrameSink
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
 FPS_REPORT_INTERVAL_S = 2.0
@@ -278,7 +278,7 @@ class SegmenterLike(Protocol):
 @dataclass(frozen=True)
 class PipelineConfig:
     camera_index: int
-    server_name: str = "web-cam-mask"
+    server_name: str = "ravioli"
     params: PolytraceParams = field(default_factory=PolytraceParams)
     gate_to_persons: bool = True
     mask_dilate_px: int = DEFAULT_MASK_DILATE_PX
@@ -496,8 +496,8 @@ Expected: 3 PASS
 ```python
 import pytest
 
-from web_cam_mask.core.capture import CameraSource
-from web_cam_mask.core.pipeline import PipelineConfig, run_pipeline
+from ravioli.core.capture import CameraSource
+from ravioli.core.pipeline import PipelineConfig, run_pipeline
 
 
 class RecordingSink:
@@ -594,7 +594,7 @@ Expected: 全 PASS
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/web_cam_mask/core/pipeline.py src/web_cam_mask/core/__init__.py tests/core/test_pipeline.py
+git add src/ravioli/core/pipeline.py src/ravioli/core/__init__.py tests/core/test_pipeline.py
 git commit  # "Add core.pipeline: capture/seg/render threads with latest-wins"
 ```
 
@@ -603,10 +603,10 @@ git commit  # "Add core.pipeline: capture/seg/render threads with latest-wins"
 ### Task 4: camera.py を core/capture.py へ統合 + open_camera の fps リクエスト
 
 **Files:**
-- Modify: `src/web_cam_mask/core/capture.py`
-- Delete: `src/web_cam_mask/camera.py`
-- Modify: `src/web_cam_mask/cli.py`(import の付け替えのみ — コマンド本体は Task 5)
-- Modify: `src/web_cam_mask/core/__init__.py`
+- Modify: `src/ravioli/core/capture.py`
+- Delete: `src/ravioli/camera.py`
+- Modify: `src/ravioli/cli.py`(import の付け替えのみ — コマンド本体は Task 5)
+- Modify: `src/ravioli/core/__init__.py`
 - Modify: `tests/test_cli.py`(import と monkeypatch 先の更新のみ)
 - Modify: `tests/core/test_capture.py`
 
@@ -619,7 +619,7 @@ git commit  # "Add core.pipeline: capture/seg/render threads with latest-wins"
 `tests/core/test_capture.py` に追記:
 
 ```python
-from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
+from ravioli.core.capture import WebcamInfo, format_webcam_line
 
 
 class TestWebcamListing:
@@ -628,7 +628,7 @@ class TestWebcamListing:
         assert format_webcam_line(info) == "[1] backend=AVFOUNDATION"
 ```
 
-(期待文字列は現 `src/web_cam_mask/camera.py` の実装を読んで正とする — tests/test_cli.py が `[0] backend=AVFOUNDATION` 形式を検証済み)
+(期待文字列は現 `src/ravioli/camera.py` の実装を読んで正とする — tests/test_cli.py が `[0] backend=AVFOUNDATION` 形式を検証済み)
 
 `open_camera` の fps リクエストは、`cv2.VideoCapture` を monkeypatch した fake(`isOpened()->True`、`set(prop, value)` を記録、`release()` no-op)で検証する:
 
@@ -672,7 +672,7 @@ Expected: FAIL — ImportError / TypeError(fps_request 未対応)
 
 - [ ] **Step 3: 実装**
 
-1. `src/web_cam_mask/camera.py` の全内容(`WebcamInfo` `_capture_backend` `_probe_index` `list_webcams` `format_webcam_line` `MAX_PROBE_INDEX`)を `core/capture.py` に**そのまま**移し、`camera.py` を削除(`_capture_backend` が capture.py 既存の backend 選択と重複するなら統合してよい — 挙動は不変で)
+1. `src/ravioli/camera.py` の全内容(`WebcamInfo` `_capture_backend` `_probe_index` `list_webcams` `format_webcam_line` `MAX_PROBE_INDEX`)を `core/capture.py` に**そのまま**移し、`camera.py` を削除(`_capture_backend` が capture.py 既存の backend 選択と重複するなら統合してよい — 挙動は不変で)
 2. `open_camera` を拡張:
 
 ```python
@@ -688,8 +688,8 @@ def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResul
     return CameraSource(capture=capture)
 ```
 
-3. `cli.py` の `from web_cam_mask import camera` / `from web_cam_mask.camera import ...` を `from web_cam_mask.core.capture import ...` に付け替え(`camera.list_webcams()` → `list_webcams()`)
-4. `tests/test_cli.py` の monkeypatch を **cli が参照する名前空間**に当てる: `monkeypatch.setattr("web_cam_mask.cli.list_webcams", lambda: fake_webcams)` 形式
+3. `cli.py` の `from ravioli import camera` / `from ravioli.camera import ...` を `from ravioli.core.capture import ...` に付け替え(`camera.list_webcams()` → `list_webcams()`)
+4. `tests/test_cli.py` の monkeypatch を **cli が参照する名前空間**に当てる: `monkeypatch.setattr("ravioli.cli.list_webcams", lambda: fake_webcams)` 形式
 5. `core/__init__.py` に `WebcamInfo` / `list_webcams` / `format_webcam_line` を追加
 
 - [ ] **Step 4: green + 品質ゲート**
@@ -700,7 +700,7 @@ Expected: 全 PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add -A src/web_cam_mask tests
+git add -A src/ravioli tests
 git commit  # "Move webcam listing into core.capture and add fps request"
 ```
 
@@ -709,19 +709,19 @@ git commit  # "Move webcam listing into core.capture and add fps request"
 ### Task 5: CLI 本実装(headless パイプライン起動)
 
 **Files:**
-- Modify: `src/web_cam_mask/cli.py`(全面書き換え)
+- Modify: `src/ravioli/cli.py`(全面書き換え)
 - Modify: `tests/test_cli.py`(起動系テスト追加)
 
 **Interfaces:**
 - Consumes: `core`(`open_camera` `CameraOpenFailed` `CameraSource` `release_source` `create_sink` `SyphonSink` `UnsupportedPlatform` `PipelineConfig` `run_pipeline` `PersonSegmenter` `list_webcams` `format_webcam_line`)、`core.effects.polytrace`(`Mode` `PolytraceParams` と DEFAULT_*)、`core.pipeline.DEFAULT_MASK_DILATE_PX`
-- Produces: `web-cam-mask --web-cam-list` / `web-cam-mask [CAMERA_ID] [--mode] [--bands] [--spread] [--tolerance] [--working-width] [--gate/--no-gate] [--dilate] [--server-name] [--camera-fps]`(**duration オプション無し**)
+- Produces: `ravioli --web-cam-list` / `ravioli [CAMERA_ID] [--mode] [--bands] [--spread] [--tolerance] [--working-width] [--gate/--no-gate] [--dilate] [--server-name] [--camera-fps]`(**duration オプション無し**)
 
 - [ ] **Step 1: failing test を書く**
 
 `tests/test_cli.py` に追記(既存 2 テストは維持。`_run_headless(config: PipelineConfig, camera_fps: float) -> int` を monkeypatch する):
 
 ```python
-from web_cam_mask.core.pipeline import PipelineConfig
+from ravioli.core.pipeline import PipelineConfig
 
 
 def test_run_invokes_pipeline_with_config(monkeypatch) -> None:
@@ -732,7 +732,7 @@ def test_run_invokes_pipeline_with_config(monkeypatch) -> None:
         captured["camera_fps"] = camera_fps
         return 0
 
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
     result = runner.invoke(app, ["2", "--mode", "fill", "--no-gate", "--camera-fps", "30"])
     assert result.exit_code == 0
     config = captured["config"]
@@ -751,14 +751,14 @@ def test_run_defaults(monkeypatch) -> None:
         captured["camera_fps"] = camera_fps
         return 0
 
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
     result = runner.invoke(app, [])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
     assert config.camera_index == 0
     assert config.gate_to_persons is True
-    assert config.server_name == "web-cam-mask"
+    assert config.server_name == "ravioli"
     assert captured["camera_fps"] == 60.0  # 60fps ストレッチの既定リクエスト
 ```
 
@@ -770,14 +770,14 @@ Expected: 新テスト FAIL(`_run_headless` 不在 / 旧 `launch_gui` 呼び出�
 - [ ] **Step 3: cli.py を書き換え**
 
 ```python
-"""web-cam-mask CLI: webcam listing and the headless mask pipeline."""
+"""ravioli CLI: webcam listing and the headless mask pipeline."""
 
 import sys
 from typing import Annotated, assert_never
 
 import typer
 
-from web_cam_mask.core import (
+from ravioli.core import (
     CameraOpenFailed,
     CameraSource,
     PersonSegmenter,
@@ -791,7 +791,7 @@ from web_cam_mask.core import (
     release_source,
     run_pipeline,
 )
-from web_cam_mask.core.effects.polytrace import (
+from ravioli.core.effects.polytrace import (
     DEFAULT_BANDS,
     DEFAULT_MODE,
     DEFAULT_SPREAD,
@@ -800,11 +800,11 @@ from web_cam_mask.core.effects.polytrace import (
     Mode,
     PolytraceParams,
 )
-from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX
+from ravioli.core.pipeline import DEFAULT_MASK_DILATE_PX
 
 app = typer.Typer(add_completion=False)
 
-DEFAULT_SERVER_NAME = "web-cam-mask"
+DEFAULT_SERVER_NAME = "ravioli"
 DEFAULT_CAMERA_FPS_REQUEST = 60.0  # ストレッチ目標。カメラ非対応なら黙って既定 fps
 
 
@@ -908,7 +908,7 @@ Expected: 全 PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/web_cam_mask/cli.py tests/test_cli.py
+git add src/ravioli/cli.py tests/test_cli.py
 git commit  # "Wire CLI to the headless mask pipeline"
 ```
 
@@ -918,7 +918,7 @@ git commit  # "Wire CLI to the headless mask pipeline"
 
 - [ ] **Step 1: カメラ列挙**
 
-Run: `uv run web-cam-mask --web-cam-list`
+Run: `uv run ravioli --web-cam-list`
 Expected: `[0] backend=AVFOUNDATION` 形式で 1 台以上
 
 - [ ] **Step 2: gated 実測(本命)**
@@ -927,7 +927,7 @@ duration オプションは無いので、SIGINT で止めて summary を取る(
 
 ```bash
 set -m
-uv run web-cam-mask 0 &
+uv run ravioli 0 &
 PID=$!
 sleep 30
 kill -INT $PID

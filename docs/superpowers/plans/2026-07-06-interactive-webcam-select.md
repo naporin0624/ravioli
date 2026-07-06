@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 引数なしで `web-cam-mask` を起動したとき、矢印キーで webcam を選ぶ対話UIを表示し、選択された camera index でパイプラインを起動する。
+**Goal:** 引数なしで `ravioli` を起動したとき、矢印キーで webcam を選ぶ対話UIを表示し、選択された camera index でパイプラインを起動する。
 
 **Architecture:** 純粋な選択ロジック（tagged union を返す）を新モジュール `webcam_select.py` に置き、questionary 呼び出しは `Protocol` 準拠の prompt 関数として注入する。`cli.py` は `camera_id is None` のとき選択結果を `match` で分岐して exit code に写像する。
 
@@ -24,11 +24,11 @@
 ### Task 1: 選択結果の型と純粋ロジック `select_webcam`
 
 **Files:**
-- Create: `src/web_cam_mask/webcam_select.py`
+- Create: `src/ravioli/webcam_select.py`
 - Test: `tests/test_webcam_select.py`
 
 **Interfaces:**
-- Consumes: `web_cam_mask.core.capture` の `WebcamInfo`（`WebcamInfoNamed | WebcamInfoProbed`、`kind` タグ付き frozen dataclass）
+- Consumes: `ravioli.core.capture` の `WebcamInfo`（`WebcamInfoNamed | WebcamInfoProbed`、`kind` タグ付き frozen dataclass）
 - Produces（Task 2, 3 が依存）:
   - `CameraSelected(index: int)` / `SelectionCancelled()` / `NoWebcamsAvailable()` / `StdinNotInteractive()`（すべて frozen dataclass）
   - `type SelectionResult = CameraSelected | SelectionCancelled | NoWebcamsAvailable | StdinNotInteractive`
@@ -42,8 +42,8 @@
 `tests/test_webcam_select.py`:
 
 ```python
-from web_cam_mask.core.capture import WebcamInfo, WebcamInfoNamed
-from web_cam_mask.webcam_select import (
+from ravioli.core.capture import WebcamInfo, WebcamInfoNamed
+from ravioli.webcam_select import (
     CameraSelected,
     NoWebcamsAvailable,
     SelectionCancelled,
@@ -119,11 +119,11 @@ def test_prompt_none_returns_selection_cancelled() -> None:
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `uv run pytest tests/test_webcam_select.py -v`
-Expected: FAIL — `ModuleNotFoundError: No module named 'web_cam_mask.webcam_select'`
+Expected: FAIL — `ModuleNotFoundError: No module named 'ravioli.webcam_select'`
 
 - [ ] **Step 3: Write minimal implementation**
 
-`src/web_cam_mask/webcam_select.py`:
+`src/ravioli/webcam_select.py`:
 
 ```python
 """引数なし起動時の対話的 webcam 選択（純粋ロジック層）。
@@ -135,7 +135,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from web_cam_mask.core.capture import WebcamInfo
+from ravioli.core.capture import WebcamInfo
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -193,13 +193,13 @@ Expected: PASS (5 passed)
 
 - [ ] **Step 5: Type check**
 
-Run: `uv run pyright src/web_cam_mask/webcam_select.py tests/test_webcam_select.py`
+Run: `uv run pyright src/ravioli/webcam_select.py tests/test_webcam_select.py`
 Expected: 0 errors
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/web_cam_mask/webcam_select.py tests/test_webcam_select.py
+git add src/ravioli/webcam_select.py tests/test_webcam_select.py
 git commit -m "feat: add select_webcam pure selection logic with tagged results"
 ```
 
@@ -209,11 +209,11 @@ git commit -m "feat: add select_webcam pure selection logic with tagged results"
 
 **Files:**
 - Modify: `pyproject.toml`（`uv add questionary` 経由。手編集しない）
-- Modify: `src/web_cam_mask/webcam_select.py`（`questionary_prompt` を追加）
+- Modify: `src/ravioli/webcam_select.py`（`questionary_prompt` を追加）
 - Test: `tests/test_webcam_select.py`（追記）
 
 **Interfaces:**
-- Consumes: Task 1 の `WebcamPrompt` 契約、`web_cam_mask.core.capture.format_webcam_line(info: WebcamInfo) -> str`
+- Consumes: Task 1 の `WebcamPrompt` 契約、`ravioli.core.capture.format_webcam_line(info: WebcamInfo) -> str`
 - Produces（Task 3 が依存）: `def questionary_prompt(webcams: Sequence[WebcamInfo]) -> int | None`
 
 - [ ] **Step 1: Add dependency**
@@ -237,7 +237,7 @@ class FakeQuestion:
 def test_questionary_prompt_builds_choices_and_returns_index(monkeypatch) -> None:
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     captured: dict[str, object] = {}
 
@@ -261,7 +261,7 @@ def test_questionary_prompt_builds_choices_and_returns_index(monkeypatch) -> Non
 def test_questionary_prompt_none_means_cancelled(monkeypatch) -> None:
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     monkeypatch.setattr(
         questionary, "select", lambda message, choices, **kwargs: FakeQuestion(answer=None)
@@ -274,7 +274,7 @@ def test_questionary_prompt_rejects_non_int_answer(monkeypatch) -> None:
     import pytest
     import questionary
 
-    from web_cam_mask.webcam_select import questionary_prompt
+    from ravioli.webcam_select import questionary_prompt
 
     monkeypatch.setattr(
         questionary, "select", lambda message, choices, **kwargs: FakeQuestion(answer="oops")
@@ -296,12 +296,12 @@ Expected: 新規 3 件が FAIL — `ImportError: cannot import name 'questionary
 
 - [ ] **Step 4: Write minimal implementation**
 
-`src/web_cam_mask/webcam_select.py` に追記（import は先頭に統合）:
+`src/ravioli/webcam_select.py` に追記（import は先頭に統合）:
 
 ```python
 import questionary
 
-from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
+from ravioli.core.capture import WebcamInfo, format_webcam_line
 
 SELECT_MESSAGE = "使用する webcam を選択してください (↑↓ + Enter)"
 
@@ -326,13 +326,13 @@ Expected: PASS (8 passed)
 
 - [ ] **Step 6: Type check**
 
-Run: `uv run pyright src/web_cam_mask/webcam_select.py tests/test_webcam_select.py`
+Run: `uv run pyright src/ravioli/webcam_select.py tests/test_webcam_select.py`
 Expected: 0 errors（questionary は py.typed 同梱。エラーが出た場合は境界パースの範囲で対処し、type-ignore は使わない）
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add pyproject.toml uv.lock src/web_cam_mask/webcam_select.py tests/test_webcam_select.py
+git add pyproject.toml uv.lock src/ravioli/webcam_select.py tests/test_webcam_select.py
 git commit -m "feat: add questionary-backed webcam prompt"
 ```
 
@@ -341,7 +341,7 @@ git commit -m "feat: add questionary-backed webcam prompt"
 ### Task 3: CLI 配線 — 引数なしで対話選択に入る
 
 **Files:**
-- Modify: `src/web_cam_mask/cli.py`
+- Modify: `src/ravioli/cli.py`
 - Modify: `tests/test_cli.py`（既存 2 テストの更新 + 新規 4 テスト）
 
 **Interfaces:**
@@ -368,7 +368,7 @@ git commit -m "feat: add questionary-backed webcam prompt"
 `tests/test_cli.py` に追記:
 
 ```python
-from web_cam_mask.webcam_select import (
+from ravioli.webcam_select import (
     CameraSelected,
     NoWebcamsAvailable,
     SelectionCancelled,
@@ -385,7 +385,7 @@ def _fake_selection(result):
 
 def test_no_args_non_tty_exits_with_error(monkeypatch) -> None:
     monkeypatch.setattr(
-        "web_cam_mask.cli.select_webcam", _fake_selection(StdinNotInteractive())
+        "ravioli.cli.select_webcam", _fake_selection(StdinNotInteractive())
     )
 
     result = runner.invoke(app, [])
@@ -396,7 +396,7 @@ def test_no_args_non_tty_exits_with_error(monkeypatch) -> None:
 
 def test_no_args_no_webcams_exits_with_error(monkeypatch) -> None:
     monkeypatch.setattr(
-        "web_cam_mask.cli.select_webcam", _fake_selection(NoWebcamsAvailable())
+        "ravioli.cli.select_webcam", _fake_selection(NoWebcamsAvailable())
     )
 
     result = runner.invoke(app, [])
@@ -407,7 +407,7 @@ def test_no_args_no_webcams_exits_with_error(monkeypatch) -> None:
 
 def test_no_args_cancel_exits_130(monkeypatch) -> None:
     monkeypatch.setattr(
-        "web_cam_mask.cli.select_webcam", _fake_selection(SelectionCancelled())
+        "ravioli.cli.select_webcam", _fake_selection(SelectionCancelled())
     )
 
     result = runner.invoke(app, [])
@@ -423,9 +423,9 @@ def test_no_args_selection_runs_pipeline_with_chosen_index(monkeypatch) -> None:
         captured["config"] = config
         return 0
 
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
     monkeypatch.setattr(
-        "web_cam_mask.cli.select_webcam", _fake_selection(CameraSelected(index=1))
+        "ravioli.cli.select_webcam", _fake_selection(CameraSelected(index=1))
     )
 
     result = runner.invoke(app, [])
@@ -440,8 +440,8 @@ def test_explicit_camera_id_skips_interactive_selection(monkeypatch) -> None:
     def must_not_be_called(**kwargs):
         raise AssertionError("select_webcam must not be called when camera_id is given")
 
-    monkeypatch.setattr("web_cam_mask.cli.select_webcam", must_not_be_called)
-    monkeypatch.setattr("web_cam_mask.cli._run_headless", lambda config, camera_fps: 0)
+    monkeypatch.setattr("ravioli.cli.select_webcam", must_not_be_called)
+    monkeypatch.setattr("ravioli.cli._run_headless", lambda config, camera_fps: 0)
 
     result = runner.invoke(app, ["2"])
 
@@ -452,8 +452,8 @@ def test_web_cam_list_skips_interactive_selection(monkeypatch) -> None:
     def must_not_be_called(**kwargs):
         raise AssertionError("select_webcam must not be called with --web-cam-list")
 
-    monkeypatch.setattr("web_cam_mask.cli.select_webcam", must_not_be_called)
-    monkeypatch.setattr("web_cam_mask.cli.list_webcams", lambda: [])
+    monkeypatch.setattr("ravioli.cli.select_webcam", must_not_be_called)
+    monkeypatch.setattr("ravioli.cli.list_webcams", lambda: [])
 
     result = runner.invoke(app, ["--web-cam-list"])
 
@@ -463,14 +463,14 @@ def test_web_cam_list_skips_interactive_selection(monkeypatch) -> None:
 - [ ] **Step 3: Run tests to verify they fail**
 
 Run: `uv run pytest tests/test_cli.py -v`
-Expected: 新規テストが FAIL（`ImportError` または `AttributeError: web_cam_mask.cli has no attribute 'select_webcam'`）。更新済みの既存テスト 2 件は PASS のまま
+Expected: 新規テストが FAIL（`ImportError` または `AttributeError: ravioli.cli has no attribute 'select_webcam'`）。更新済みの既存テスト 2 件は PASS のまま
 
 - [ ] **Step 4: Wire the CLI**
 
-`src/web_cam_mask/cli.py` — import 追加:
+`src/ravioli/cli.py` — import 追加:
 
 ```python
-from web_cam_mask.webcam_select import (
+from ravioli.webcam_select import (
     CameraSelected,
     NoWebcamsAvailable,
     SelectionCancelled,
@@ -530,7 +530,7 @@ Expected: 0 errors
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/web_cam_mask/cli.py tests/test_cli.py
+git add src/ravioli/cli.py tests/test_cli.py
 git commit -m "feat: interactive webcam selection when launched without camera_id"
 ```
 
@@ -542,20 +542,20 @@ git commit -m "feat: interactive webcam selection when launched without camera_i
 
 - [ ] **Step 1: 対話UIの目視確認**
 
-Run（実TTYで）: `uv run web-cam-mask`
+Run（実TTYで）: `uv run ravioli`
 Expected: カメラ名つきの選択UIが出て、↑↓ + Enter で選んだカメラでパイプラインが起動する（Ctrl+C で停止）
 
 - [ ] **Step 2: キャンセル動作の確認**
 
-Run: `uv run web-cam-mask` → 選択UIで Ctrl+C → `echo $?`
+Run: `uv run ravioli` → 選択UIで Ctrl+C → `echo $?`
 Expected: `cancelled` が表示され exit code `130`
 
 - [ ] **Step 3: 非TTY の確認**
 
-Run: `echo "" | uv run web-cam-mask; echo $?`
+Run: `echo "" | uv run ravioli; echo $?`
 Expected: stderr にメッセージ、exit code `1`
 
 - [ ] **Step 4: 回帰確認**
 
-Run: `uv run web-cam-mask --web-cam-list` と `uv run web-cam-mask 0 --render-fps 30`（数秒で Ctrl+C）
+Run: `uv run ravioli --web-cam-list` と `uv run ravioli 0 --render-fps 30`（数秒で Ctrl+C）
 Expected: 一覧表示 / 即起動とも従来どおり

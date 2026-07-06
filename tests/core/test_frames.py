@@ -1,6 +1,6 @@
 import numpy as np
 
-from web_cam_mask.core.frames import (
+from ravioli.core.frames import (
     FpsMeter,
     bgr_to_rgba,
     rotate_bgr,

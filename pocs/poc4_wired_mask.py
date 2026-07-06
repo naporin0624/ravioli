@@ -839,7 +839,7 @@ def live(
     ] = Variant.TRACE_FAITHFUL,
     duration: Annotated[float, typer.Option(help="Seconds to run.")] = 10.0,
     det_size: Annotated[int, typer.Option(help="Square detector input size.")] = 640,
-    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "web-cam-mask-poc4",
+    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "ravioli-poc4",
     flip: Annotated[
         bool, typer.Option("--flip/--no-flip", help="Publish frames as vertically flipped.")
     ] = True,

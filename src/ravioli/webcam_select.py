@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 
 import questionary
 
-from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
+from ravioli.core.capture import WebcamInfo, format_webcam_line
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -6,7 +6,7 @@
 
 **Architecture:** 元ネタ(`~/Downloads/earcut` デモ / Genovese `polytrace-composite` ブランチ)の CPU パイプライン 4 段(輝度化 → しきい値バンド → 輪郭抽出+入れ子分類+earcut → シャード描画)を numpy / OpenCV / mapbox-earcut で移植する。marching squares + 入れ子分類は `cv2.findContours(RETR_CCOMP)` が一撃で代替。描画は GPU シェーダの代わりに `cv2.fillPoly` / `cv2.polylines`。人物ゲートは輝度フィールドへの人物マスク乗算(人物外=0)で実現し、CLI フラグで全画面モードとも切替可能にする。
 
-**Tech Stack:** Python 3.12 / uv / OpenCV / numpy / mapbox-earcut(新規追加)/ ultralytics yolo11n-seg(導入済み)/ web_cam_mask.core(capture/sink/frames)
+**Tech Stack:** Python 3.12 / uv / OpenCV / numpy / mapbox-earcut(新規追加)/ ultralytics yolo11n-seg(導入済み)/ ravioli.core(capture/sink/frames)
 
 ## Global Constraints
 
@@ -1139,10 +1139,10 @@ no-gate 版は全面シャード。生成画像を Read tool で目視確認す�
 
 **Files:**
 - Modify: `pocs/poc5_polytrace.py`
-- 参照(変更しない): `src/web_cam_mask/core/`(capture / sink / frames)
+- 参照(変更しない): `src/ravioli/core/`(capture / sink / frames)
 
 **Interfaces:**
-- Consumes: `web_cam_mask.core` の `open_camera` / `read_frame` / `release_source` / `create_sink` / `bgr_to_rgba` / `FpsMeter`、および `FrameReady` / `ReadFailed` / `EndOfStream` / `CameraSource` / `SyphonSink` / `UnsupportedPlatform` union
+- Consumes: `ravioli.core` の `open_camera` / `read_frame` / `release_source` / `create_sink` / `bgr_to_rgba` / `FpsMeter`、および `FrameReady` / `ReadFailed` / `EndOfStream` / `CameraSource` / `SyphonSink` / `UnsupportedPlatform` union
 - Produces: CLI サブコマンド `live`
 
 PoC1/4 の教訓(memory 済み)を踏襲する: Syphon は Cocoa run loop の pump が必要
@@ -1153,11 +1153,11 @@ PoC1/4 の教訓(memory 済み)を踏襲する: Syphon は Cocoa run loop の pu
 
 ```python
 MAX_CONSECUTIVE_READ_FAILURES = 30
-SYPHON_SERVER_NAME = "web-cam-mask-poc5"
+SYPHON_SERVER_NAME = "ravioli-poc5"
 
 
 def _run_live(args: argparse.Namespace) -> int:
-    from web_cam_mask.core import (
+    from ravioli.core import (
         CameraOpenFailed,
         CameraSource,
         EndOfStream,
@@ -1251,7 +1251,7 @@ def _run_live(args: argparse.Namespace) -> int:
 ```
 
 注意: `create_sink` / `FpsMeter` / `sink.publish` の正確なシグネチャは
-`src/web_cam_mask/core/sink.py` / `frames.py` を読んで合わせること(上記は
+`src/ravioli/core/sink.py` / `frames.py` を読んで合わせること(上記は
 core の `__init__.py` の公開名から書いた見込みコード。**実装時に必ず core を読む**)。
 run loop pump が core に無い場合は `pocs/poc4_wired_mask.py` の live ループの pump を踏襲する。
 
