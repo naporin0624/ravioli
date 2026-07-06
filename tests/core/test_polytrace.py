@@ -10,6 +10,7 @@ from web_cam_mask.core.effects.polytrace import (
     Mode,
     PolygonWithHoles,
     PolytraceParams,
+    PolytraceState,
     apply_shatter,
     band_polygons,
     build_soup,
@@ -351,7 +352,9 @@ class TestProcessFrame:
             int(10 / 90 * work_h) : int(80 / 90 * work_h),
             int(60 / 160 * work_w) : int(100 / 160 * work_w),
         ] = 255
-        out, triangle_count = process_frame(frame, params, person_mask_work=mask, time_sec=0.0)
+        out, triangle_count, _state = process_frame(
+            frame, params, person_mask_work=mask, time_sec=0.0, state=PolytraceState()
+        )
         # 人物中央の画素は元の色(180,190,200)から変わっている(フィル or シャード)
         assert not np.array_equal(out[45, 80], frame[45, 80])
         # 背景は素通し
@@ -361,7 +364,20 @@ class TestProcessFrame:
     def test_ungated_output_has_black_background(self) -> None:
         frame = _person_like_frame()
         params = PolytraceParams(mode=Mode.FILL)
-        out, _triangle_count = process_frame(frame, params, person_mask_work=None, time_sec=0.0)
+        out, _triangle_count, _state = process_frame(
+            frame, params, person_mask_work=None, time_sec=0.0, state=PolytraceState()
+        )
         assert out.shape == frame.shape
         # 暗部(バンドしきい値未満)はシャードが無く黒
         assert int(out[5, 5].sum()) == 0
+
+    def test_returns_state_with_rebuilt_soup(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL)
+        out, triangle_count, state = process_frame(
+            frame, params, person_mask_work=None, time_sec=0.0, state=PolytraceState()
+        )
+        assert isinstance(state, PolytraceState)
+        # デフォルト(effect_fps=0)では毎回再構築し、その soup を state に保持する
+        assert state.held_soup is not None
+        assert len(state.held_soup) == triangle_count * 3

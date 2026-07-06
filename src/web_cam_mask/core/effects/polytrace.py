@@ -377,6 +377,20 @@ class PolytraceParams:
     jitter: float = 0.0
 
 
+@dataclass(frozen=True)
+class PolytraceState:
+    """`process_frame` 呼び出し間で引き回す時系列状態。
+
+    process_frame を pure に保つため、mutable なエフェクトクラスではなく
+    frozen dataclass を引数/戻り値で受け渡す。render loop(メインスレッド)
+    だけが読み書きするのでロックは不要。
+    """
+
+    smoothed_field: npt.NDArray[np.float32] | None = None
+    held_soup: npt.NDArray[np.float32] | None = None
+    next_effect_tick: float = 0.0
+
+
 def working_size(frame_w: int, frame_h: int, working_width: int) -> tuple[int, int]:
     return working_width, round(working_width * frame_h / frame_w)
 
@@ -386,8 +400,9 @@ def process_frame(
     params: PolytraceParams,
     person_mask_work: npt.NDArray[np.uint8] | None,
     time_sec: float,
-) -> tuple[MatLike, int]:
-    """1 フレームを処理し `(出力フレーム, 三角形数)` を返す。
+    state: PolytraceState,
+) -> tuple[MatLike, int, PolytraceState]:
+    """1 フレームを処理し `(出力フレーム, 三角形数, 新 state)` を返す。
 
     三角形数は apply_shatter の前後で変わらない(頂点の変形だけで soup の
     行数は不変)ため apply_shatter 後に数えて構わない。呼び出し側はこれを
@@ -421,4 +436,9 @@ def process_frame(
         )
         cv2.copyTo(_fill_canvas(frame_h, frame_w), mask_full, canvas)
     render_soup(canvas, soup, params.mode, frame_bgr)
-    return canvas, triangle_count
+    new_state = PolytraceState(
+        smoothed_field=state.smoothed_field,
+        held_soup=soup,
+        next_effect_tick=state.next_effect_tick,
+    )
+    return canvas, triangle_count, new_state

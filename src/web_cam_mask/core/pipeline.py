@@ -27,7 +27,12 @@ from web_cam_mask.core.capture import (
     read_frame_bgr,
 )
 from web_cam_mask.core.detection import dilate_mask
-from web_cam_mask.core.effects.polytrace import PolytraceParams, process_frame, working_size
+from web_cam_mask.core.effects.polytrace import (
+    PolytraceParams,
+    PolytraceState,
+    process_frame,
+    working_size,
+)
 from web_cam_mask.core.frames import FpsMeter, Rotation, bgr_to_rgba, rotate_bgr
 from web_cam_mask.core.sink import FrameSink
 
@@ -206,6 +211,7 @@ def run_pipeline(
     exit_code = 0
     interval = 1.0 / config.render_fps
     next_tick = time.monotonic()
+    fx_state = PolytraceState()
     capture_thread.start()
     if seg_thread is not None:
         seg_thread.start()
@@ -257,11 +263,12 @@ def run_pipeline(
                 # まで cond.wait 経由で待つので busy-spin にはならない。
                 continue
             t0 = time.perf_counter()
-            out, latest_triangle_count = process_frame(
+            out, latest_triangle_count, fx_state = process_frame(
                 frame,
                 config.params,
                 mask if config.gate_to_persons else None,
                 time.monotonic() - started,
+                fx_state,
             )
             frame_fx_ms = (time.perf_counter() - t0) * 1000.0
             fx_ms_total += frame_fx_ms
