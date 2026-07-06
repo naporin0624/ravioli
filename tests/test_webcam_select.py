@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from web_cam_mask.core.capture import WebcamInfo, WebcamInfoNamed
 from web_cam_mask.webcam_select import (
     CameraSelected,
@@ -49,7 +51,7 @@ def test_prompt_choice_returns_camera_selected_with_that_index() -> None:
 def test_prompt_receives_the_listed_webcams() -> None:
     seen: list[WebcamInfo] = []
 
-    def recording_prompt(webcams) -> int | None:
+    def recording_prompt(webcams: Sequence[WebcamInfo]) -> int | None:
         seen.extend(webcams)
         return 0
 
