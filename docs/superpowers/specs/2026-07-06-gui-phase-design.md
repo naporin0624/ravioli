@@ -4,7 +4,7 @@
 
 1. **スコープ**: プレビュー内蔵 + フル操作。GUI 内にライブプレビュー(Dear PyGui raw texture)+ 全エフェクトパラメータの操作盤。Syphon 受けなしで完結する VJ コンソール
 2. **リアルタイム反映**: スライダー操作は次の render tick から即反映。core に「パラメータのスレッドセーフな差し替え」を追加(latest-wins スロットの従兄弟)。shatter(explode/rotate/jitter)も操作対象
-3. **起動導線**: `web-cam-mask`(bare)→ GUI 起動(CLAUDE.md 原要件の復元)。`web-cam-mask <id>` → headless(現行維持)。現行の bare 時対話選択(webcam_select)は `--headless`(id なし)の経路に移り、GUI 内はドロップダウンでカメラ選択
+3. **起動導線**: `ravioli`(bare)→ GUI 起動(CLAUDE.md 原要件の復元)。`ravioli <id>` → headless(現行維持)。現行の bare 時対話選択(webcam_select)は `--headless`(id なし)の経路に移り、GUI 内はドロップダウンでカメラ選択
 4. 人物登録 UX は要件から消滅済み(顔認識削除)。GUI の責務は「プレビュー + パイプライン制御 + エフェクト操作」のみ
 
 ## 最重要リスク(実装前に spike で潰す)
@@ -36,7 +36,7 @@ main thread                      worker thread            (既存スレッド)
 ## レイアウト(採用案。確定は Task 5 のレビュー時、代替案も併記)
 
 ```
-┌─────────────────────────── web-cam-mask ────────────────────────────┐
+┌─────────────────────────── ravioli ────────────────────────────┐
 │ ┌────────────────────────────┐ ┌───────────────────────────────────┐ │
 │ │                            │ │ CAMERA  [FaceTime HD Camera    ▾] │ │
 │ │                            │ │         [ ▶ Start ]  [ ■ Stop ]  │ │
@@ -91,9 +91,9 @@ main thread                      worker thread            (既存スレッド)
 
 ## 成功条件
 
-1. `uv run web-cam-mask` で GUI が立ち上がり、カメラ選択 → Start → プレビューが表示される(Syphon にも同時出力)
+1. `uv run ravioli` で GUI が立ち上がり、カメラ選択 → Start → プレビューが表示される(Syphon にも同時出力)
 2. スライダー操作が次 tick から出力に反映される(プレビューと Syphon の両方)
 3. プレビュー表示中も Syphon 出力 55fps 以上を維持(spike で許容コストを確認)
 4. Stop → 再 Start → ウィンドウ close がクリーン(リソースリークなし、exit 0)
-5. `web-cam-mask <id>` の headless が無退行。品質ゲート全 green
+5. `ravioli <id>` の headless が無退行。品質ゲート全 green
 6. カラートークンが WCAG 2.1 AA を満たす(テストで固定)
