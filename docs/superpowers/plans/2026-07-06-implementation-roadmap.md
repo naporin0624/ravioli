@@ -135,3 +135,47 @@ recognition/enrollment が core から消えたことで、Phase 1(core 抽出)�
 判定: **30fps 必達クリア**(29.4 >= 28。実質カメラの30fps上限に張り付いており、実測 fps < 28 の再計測(`--no-gate`)は不要だった)。**60fps ストレッチは対象外** — カメラが 60fps を受け付けなかったため(判定基準は「camera fps: 60 が確認できた場合のみ」)。60fps 対応カメラでの再検証は今後の課題として残す。
 
 Syphon 出力は目視確認済み: 検出された人物がシャード状ポリトレースで覆われ、背景(壁・棚など)は素通しのまま出力される。起動直後の warm-up 中は無出力(素顔フレームが1枚も流れない)ことを確認した。
+
+## 追記(2026-07-06): 60fps 化 — 60Hz エフェクト駆動レンダリングの実機検証(Task 1〜4)
+
+詳細設計: `docs/superpowers/specs/2026-07-06-60fps-render-design.md`
+
+### カメラ 30fps ハードキャップ(実機再確認)
+
+この Mac 内蔵/外付けカメラは解像度によらず実測 **30fps が上限**(`CAP_PROP_FPS=60` をリクエストしても無視される、`camera fps: 30 (requested 60)`)。カメラ側から 60fps を得る道はこのハードウェアに存在しないため、**60Hz エフェクト駆動レンダリング**(render loop をカメラ同期ではなく自前 60Hz tick にし、新フレームが無くても最新フレーム+マスクで再描画する)を採用した。下地の映像更新は 30fps のままだが、LFO・shatter・rotate/jitter などエフェクトの時間解像度は 60Hz で進む。
+
+### fx 最適化の結果(Task 3)
+
+対象: `process_frame`(`core/effects/polytrace.py`)。60Hz 予算(16.6ms)に対する受け入れ基準は **p50 ≤ 14ms**。
+
+| | p50 (ms) | p90 (ms) |
+|---|---|---|
+| 最適化前(ベースライン) | 36.217 | 42.183 |
+| 最適化後 | **~7** | — |
+
+主な変更: ①boolean fancy-index(`canvas[mask_full > 0] = ...`)→ `cv2.copyTo`(キャッシュ済み塗り潰し画像、単体ベンチで 23.687ms→0.253ms、約94倍)。②ワーキング解像度縮小を `cv2.INTER_AREA` → `INTER_LINEAR` に変更(大幅縮小時に INTER_AREA が非最適化パスに入る既知の OpenCV 挙動、8.086ms→0.015ms)。挙動は pixel-identical ではない(INTER_LINEAR フォールバックで低解像度 luminance field 自体が変わり soup の輪郭が変化)が、色味の由来アルゴリズムは不変であることを preview 画像の before/after 目視で確認済み。**受け入れ基準達成(実測 ~7ms、2倍近いマージン)**。
+
+### live 実測(Task 4, 2026-07-06, 実機 macOS / AVFOUNDATION, 30秒計測、既定値: render_fps=60, gate=True, camera 0)
+
+```
+camera fps: 30 (requested 60)
+fps=60.2 fx=2.8ms tris=0
+fps=60.0 fx=1.6ms tris=0
+fps=59.9 fx=1.5ms tris=0
+...(周期ログ計12行、全て58.9〜60.5の範囲で安定)
+interrupted, shutting down
+frames=1456 fps=59.9 fx=1.6ms seg_hz=22.3
+```
+判定: **周期ログ fps ≥ 55 持続 → 達成**(平均59.9、計測ウィンドウ全体で乱れなし)。この計測では画面内に人物が入らず `tris=0` のまま推移した(fx はマスク無しの素通りコストのみを反映)ため、実人物検出下での fx 実測は Task 3 のプロファイル値(上記)に加え、以下の rotate/jitter 有効化検証で補強した。
+
+### 視覚滑らかさの確認(Task 4 Step 2)
+
+rotate/jitter は CLI オプションとして未露出(`PolytraceParams` の内部フィールドのみ)のため、`_run_headless` を直接呼ぶスクリプトで `rotate=1.0, jitter=0.5` を指定して検証(gate=True、実人物検出下)。
+
+- **render_fps=60(既定)**: 実行中ずっと人物を検出(tris 30〜236 で変動)、fx 2.7〜8.7ms(60Hz 予算 16.6ms に対し十分な余裕)。周期ログ約150行、全て57.3〜60.7の範囲で安定。`frames=16818 fps=59.9 fx=3.6ms seg_hz=22.8`。
+- **render_fps=30 指定**: 名目ターゲット30に対し実測は不安定(瞬間値14.4〜58.4、生涯平均は`fps=40.0`と30を上回った)。原因の推定: capture/seg スレッドの notify がスケジュール tick より高頻度に発生する場合、render loop の early-wake(`cond.wait` が早期リターンした後も無条件に process_frame+publish する実装)が名目間隔を超えて追加描画を行いうるため。既存レビューでは「early-wake は intra-slot jitter であり rate inflation ではない」と判断されていたが、**render_fps が notify 頻度より低い場合には超過し得る**ことを示す観察 — 本タスクの深掘り・修正対象外として記録のみ行う。
+- 定性的結論: render_fps=60 は 30fps カメラ上限・実人物マスク・rotate/jitter 併用でも周期ログが 55 以上で崩れず安定持続する一方、render_fps を下げると(このコードパスでは)必ずしも綺麗に「粗く」ならず、通知駆動の描画がむしろ振れ幅を生む — 60Hz を既定にする設計判断を補強する観察として記録。
+
+### 60fps 化ゴール判定
+
+**達成**: `web-cam-mask 0` の周期ログ fps が 30fps カメラ上限下で 55 以上安定持続(既定計測: 平均59.9、rotate/jitter 付加・実人物検出下でも平均59.9)。process_frame p50 は Task 3 で 14ms 基準を実測 ~7ms でクリア済み。品質ゲート(pytest/ruff/pyright)は全 green。
