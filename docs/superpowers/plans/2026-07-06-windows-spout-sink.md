@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - t-wada TDD（red → green → refactor）。各タスクはテスト先行。
-- SpoutGL は型スタブ・`py.typed` 非同梱。import には `# pyright: ignore[reportMissingTypeStubs]` を付ける（`sink.py` の既存 syphon import と同じ方針。ローカル .pyi は作らない — ステークホルダー決定）。
+- SpoutGL は型スタブ・`py.typed` 非同梱、かつ win32-only（macOS 未インストール）。`import SpoutGL` には `# pyright: ignore[reportMissingTypeStubs, reportMissingImports]` を付ける（Windows ではスタブ無し=reportMissingTypeStubs、macOS では未解決=reportMissingImports が出るため、両方 ignore して両 OS で pyright green にする。`reportUnnecessaryTypeIgnoreComment` は off なので不要側の ignore は警告にならない — 実測確認済み）。ローカル .pyi は作らない（ステークホルダー決定）。macOS CI が pyright の source of truth。既存 syphon コードの Windows 上での未解決エラーは pre-existing で本 feature の対象外。
 - SpoutGL 未バインドにつき参照禁止: `setSenderFormat`, `holdFps`。
 - `sendImage` の引数は位置順 `(pixels, width, height, glFormat, invert, hostFbo)`。`glFormat=SpoutGL.enums.GL_RGBA`（=6408）、`hostFbo=0`。RGBA/uint8/C-contiguous フレームをそのまま渡す（チャネル入替・flipud 不要）。
 - WGL コンテキストはスレッドアフィニティを持つ: `createOpenGL` / `sendImage` / `closeOpenGL` は同一スレッド（= render loop のメインスレッド）で呼ぶ。
@@ -531,14 +531,18 @@ type SinkCreateResult = SyphonSink | SpoutSink | UnsupportedPlatform
 `create_sink` を次に置換し、`_open_spout_sink` を直前に追加:
 
 ```python
+# SpoutGL は win32-only。macOS では未インストールなので import に reportMissingImports、
+# Windows では resolve するがスタブ無しで reportMissingTypeStubs が出る。両方を ignore して
+# どちらの OS でも pyright green にする（reportUnnecessaryTypeIgnoreComment は off なので、
+# 片方の rule が発火しないプラットフォームでも unnecessary 警告は出ない — 実測確認済み）。
 def _open_spout_sink(server_name: str, *, invert: bool) -> SpoutSink:
-    import SpoutGL  # pyright: ignore[reportMissingTypeStubs]
+    import SpoutGL  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
 
-    sender = SpoutGL.SpoutSender()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    sender = SpoutGL.SpoutSender()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
     # createOpenGL は sendImage の前に、publish と同じスレッド上で呼ぶ必要がある。
     sender.createOpenGL()  # pyright: ignore[reportUnknownMemberType]
     sender.setSenderName(server_name)  # pyright: ignore[reportUnknownMemberType]
-    gl_rgba: int = SpoutGL.enums.GL_RGBA  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    gl_rgba: int = SpoutGL.enums.GL_RGBA  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
     return SpoutSink(sender=sender, gl_format=gl_rgba, invert=invert)
 
 
