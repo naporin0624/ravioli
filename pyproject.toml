@@ -50,6 +50,8 @@ venv = ".venv"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# .claude/worktrees は並行セッションの独立 checkout。main の lint 対象に含めない
+extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
