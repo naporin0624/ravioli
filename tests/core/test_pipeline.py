@@ -223,23 +223,28 @@ class TestRunPipeline:
         assert len(sink.published) > 5
 
     def test_notify_storm_does_not_break_render_fps_ceiling(self) -> None:
-        # notify 嵐での天井検証: capture が delay_s=0.005 (~200 notify/s) というきわめて
-        # 速いペースで new-frame notify を出し続けても、render_fps=20 の tick 間隔自体は
-        # 破れてはならない。修正前は単発の cond.wait(wait_s) が期限を再チェックせずに
-        # publish していたため、notify 側のレートに張り付いて ~100 publish 相当まで
-        # 自走していた(実測: render-fps=30 指定で ~40fps)。ここでは供給フレーム数を
-        # 多めに取り、走行時間 ~0.5s の間 capture を生かし続ける。
+        # notify 嵐での天井検証: capture が delay_s=0.005 というきわめて速いペースで
+        # new-frame notify を出し続けても、render_fps=20 の tick 間隔自体は破れては
+        # ならない。修正前は単発の cond.wait(wait_s) が期限を再チェックせずに publish
+        # していたため、notify 側のレート(~150-200/s)に張り付いて自走していた
+        # (実測: render-fps=30 指定で ~40fps)。
         sink = RecordingSink()
         source = CameraSource(capture=PacedCaptureDevice(_frames(150), delay_s=0.005))
         config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=20.0)
 
+        before = time.monotonic()
         code = run_pipeline(config, source, sink, segmenter=None)
+        elapsed = time.monotonic() - before
 
         assert code == 0
-        # render_fps=20 かつ生存 ~0.5〜0.75s → 理論上限は 10〜15 publish 程度。CI の
-        # 揺らぎに広く余裕を持たせても、notify 嵐に張り付く不具合(修正前は ~100〜150
-        # 相当)とは一桁違う水準になるはずなので 20 を天井に据える。
-        assert len(sink.published) <= 20
+        # 天井は固定数ではなくレートで判定する: time.sleep(0.005) は OS スケジューラ
+        # 次第で実測 ~7ms まで伸びるため走行時間が固定できず、正しく 20fps にキャップ
+        # された走行でも publish 数は生存時間に比例して揺れる(実測: ~1.0-1.09s 走行で
+        # 19〜21 publish — 固定天井 20 だと正常系が落ちる)。elapsed 実測に対する
+        # 20fps + 50% ヘッドルーム + 端数 2 を上限にすれば、正常系は余裕で収まり、
+        # notify 嵐に張り付く修正前の挙動(実測 148 publish vs 上限 ~33)は一桁違いの
+        # RED のまま。
+        assert len(sink.published) <= elapsed * 20.0 * 1.5 + 2
 
     def test_invalid_render_fps_raises_value_error(self) -> None:
         config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=0.0)
