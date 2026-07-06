@@ -3,7 +3,7 @@
 import sys
 import time
 from dataclasses import dataclass
-from typing import Protocol, assert_never
+from typing import Literal, Protocol, assert_never
 
 import cv2
 from cv2.typing import MatLike
@@ -65,36 +65,111 @@ def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResul
 
 
 MAX_PROBE_INDEX = 10
+AVFOUNDATION_BACKEND_NAME = "AVFOUNDATION"
 
 
-@dataclass(frozen=True)
-class WebcamInfo:
+@dataclass(frozen=True, kw_only=True)
+class WebcamInfoNamed:
+    """A webcam whose device name is known (macOS: read via AVFoundation, no camera opened)."""
+
+    kind: Literal["named"] = "named"
+    index: int
+    backend: str
+    name: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class WebcamInfoProbed:
+    """A webcam found by opening it with cv2.VideoCapture; no name is available this way."""
+
+    kind: Literal["probed"] = "probed"
     index: int
     backend: str
 
 
-def _probe_index(index: int, backend: int) -> WebcamInfo | None:
+type WebcamInfo = WebcamInfoNamed | WebcamInfoProbed
+
+
+def _probe_index(index: int, backend: int) -> WebcamInfoProbed | None:
     capture = cv2.VideoCapture(index, backend)
     try:
         if not capture.isOpened():
             return None
-        return WebcamInfo(index=index, backend=capture.getBackendName())
+        return WebcamInfoProbed(index=index, backend=capture.getBackendName())
     finally:
         capture.release()
 
 
-def list_webcams(max_index: int = MAX_PROBE_INDEX) -> list[WebcamInfo]:
+def _list_webcams_by_probe(max_index: int) -> list[WebcamInfo]:
     backend = _capture_backend()
-    found: list[WebcamInfo] = []
-    for index in range(max_index):
-        info = _probe_index(index, backend)
-        if info is not None:
-            found.append(info)
-    return found
+    previous_log_level = cv2.utils.logging.getLogLevel()
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_SILENT)
+    try:
+        found: list[WebcamInfo] = []
+        for index in range(max_index):
+            info = _probe_index(index, backend)
+            if info is not None:
+                found.append(info)
+        return found
+    finally:
+        cv2.utils.logging.setLogLevel(previous_log_level)
+
+
+@dataclass(frozen=True)
+class AvfDeviceRecord:
+    """One AVCaptureDevice, reduced to the fields ordering/naming needs."""
+
+    unique_id: str
+    name: str
+
+
+def _avf_records_to_webcam_infos(records: list[AvfDeviceRecord]) -> list[WebcamInfoNamed]:
+    """Pure: mirrors OpenCV's AVFoundation backend index assignment exactly —
+    video devices concatenated with muxed devices, then sorted ascending by uniqueID.
+    """
+    ordered = sorted(records, key=lambda record: record.unique_id)
+    return [
+        WebcamInfoNamed(index=index, backend=AVFOUNDATION_BACKEND_NAME, name=record.name)
+        for index, record in enumerate(ordered)
+    ]
+
+
+def _avf_device_records() -> list[AvfDeviceRecord]:
+    """darwin-only adapter: reads real devices via pyobjc, no camera ever opened.
+
+    pyobjc has no type stubs, so this function is the sole place where its
+    untyped surface is touched; every value is converted to `str` (an NSString
+    bridge conversion) immediately, on the way into the typed `AvfDeviceRecord`.
+    """
+    # pyobjc frameworks expose symbols dynamically; pyright cannot see them statically.
+    from AVFoundation import (
+        AVCaptureDevice,  # pyright: ignore[reportAttributeAccessIssue]
+        AVMediaTypeMuxed,  # pyright: ignore[reportAttributeAccessIssue]
+        AVMediaTypeVideo,  # pyright: ignore[reportAttributeAccessIssue]
+    )
+
+    video = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeVideo))
+    muxed = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeMuxed))
+    return [
+        AvfDeviceRecord(unique_id=str(device.uniqueID()), name=str(device.localizedName()))
+        for device in video + muxed
+    ]
+
+
+def list_webcams(max_index: int = MAX_PROBE_INDEX) -> list[WebcamInfo]:
+    if sys.platform == "darwin":
+        return list(_avf_records_to_webcam_infos(_avf_device_records()))
+    return _list_webcams_by_probe(max_index)
 
 
 def format_webcam_line(info: WebcamInfo) -> str:
-    return f"[{info.index}] backend={info.backend}"
+    match info:
+        case WebcamInfoNamed(index=index, name=name):
+            return f"[{index}] {name}"
+        case WebcamInfoProbed(index=index, backend=backend):
+            return f"[{index}] backend={backend}"
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @dataclass(frozen=True)

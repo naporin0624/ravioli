@@ -346,6 +346,7 @@ def _fill_canvas(height: int, width: int) -> MatLike:
     """
     return np.full((height, width, 3), COLOR_FILL_BGR, dtype=np.uint8)
 
+
 DEFAULT_BANDS = 8
 DEFAULT_SPREAD = 1.0
 DEFAULT_LFO_RATE = 0.98  # Genovese の採用値

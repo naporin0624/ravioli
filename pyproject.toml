@@ -20,6 +20,7 @@ dependencies = [
     "pydantic>=2.13.4",
     "mapbox-earcut>=2.0.0",
     "torch>=2.12.1",
+    "pyobjc-framework-avfoundation>=10.3.2 ; sys_platform == 'darwin'",
 ]
 
 [dependency-groups]

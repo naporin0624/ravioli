@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from web_cam_mask.core.capture import (
+    AvfDeviceRecord,
     CameraOpenFailed,
     CameraSource,
     EndOfStream,
@@ -10,7 +11,9 @@ from web_cam_mask.core.capture import (
     FrameReadyBgr,
     ReadFailed,
     SyntheticSource,
-    WebcamInfo,
+    WebcamInfoNamed,
+    WebcamInfoProbed,
+    _avf_records_to_webcam_infos,
     format_webcam_line,
     open_camera,
     read_frame,
@@ -146,9 +149,78 @@ class TestOpenCamera:
 
 
 class TestWebcamListing:
-    def test_format_webcam_line(self) -> None:
-        info = WebcamInfo(index=1, backend="AVFOUNDATION")
+    def test_format_webcam_line_named(self) -> None:
+        info = WebcamInfoNamed(index=1, backend="AVFOUNDATION", name="Logitech StreamCam")
+        assert format_webcam_line(info) == "[1] Logitech StreamCam"
+
+    def test_format_webcam_line_probed(self) -> None:
+        info = WebcamInfoProbed(index=1, backend="AVFOUNDATION")
         assert format_webcam_line(info) == "[1] backend=AVFOUNDATION"
+
+
+class TestAvfRecordsToWebcamInfos:
+    def test_empty_list_returns_empty_list(self) -> None:
+        assert _avf_records_to_webcam_infos([]) == []
+
+    def test_single_record_gets_index_zero(self) -> None:
+        records = [AvfDeviceRecord(unique_id="abc", name="Logitech StreamCam")]
+
+        result = _avf_records_to_webcam_infos(records)
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="AVFOUNDATION", name="Logitech StreamCam")
+        ]
+
+    def test_records_are_sorted_by_unique_id_ascending(self) -> None:
+        records = [
+            AvfDeviceRecord(unique_id="zzz", name="Second"),
+            AvfDeviceRecord(unique_id="aaa", name="First"),
+        ]
+
+        result = _avf_records_to_webcam_infos(records)
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="AVFOUNDATION", name="First"),
+            WebcamInfoNamed(index=1, backend="AVFOUNDATION", name="Second"),
+        ]
+
+    def test_muxed_records_appended_before_video_sort_takes_effect(self) -> None:
+        # Muxed devices are concatenated after video devices before sorting, matching
+        # OpenCV's AVFoundation backend enumeration order exactly.
+        video = [AvfDeviceRecord(unique_id="mmm", name="Video Device")]
+        muxed = [AvfDeviceRecord(unique_id="aaa", name="Muxed Device")]
+
+        result = _avf_records_to_webcam_infos(video + muxed)
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="AVFOUNDATION", name="Muxed Device"),
+            WebcamInfoNamed(index=1, backend="AVFOUNDATION", name="Video Device"),
+        ]
+
+    def test_matches_live_poc_ordering_on_this_machine(self) -> None:
+        records = [
+            AvfDeviceRecord(unique_id="0x200000046d0893", name="Logitech StreamCam"),
+            AvfDeviceRecord(
+                unique_id="6C707041-05AC-0011-0009-000000000001", name="MacBook Proのカメラ"
+            ),
+            AvfDeviceRecord(
+                unique_id="7626645E-4425-469E-9D8B-97E0FA59AC75", name="OBS Virtual Camera"
+            ),
+            AvfDeviceRecord(
+                unique_id="A3E21E5F-08F7-4F05-A7E0-33AC00000001",
+                name="‎napochaaanのカメラ",
+            ),
+        ]
+
+        result = _avf_records_to_webcam_infos(records)
+
+        assert [info.index for info in result] == [0, 1, 2, 3]
+        assert [info.name for info in result] == [
+            "Logitech StreamCam",
+            "MacBook Proのカメラ",
+            "OBS Virtual Camera",
+            "‎napochaaanのカメラ",
+        ]
 
 
 class FakeVideoCapture:
