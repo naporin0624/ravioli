@@ -46,9 +46,14 @@ type CameraOpenResult = CameraSource | CameraOpenFailed
 
 
 def _capture_backend() -> int:
-    # AVFoundation is the only camera backend macOS supports reliably;
-    # elsewhere let OpenCV pick.
-    return cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
+    if sys.platform == "darwin":
+        # AVFoundation is the only camera backend macOS supports reliably.
+        return cv2.CAP_AVFOUNDATION
+    if sys.platform == "win32":
+        # list_webcams() names devices via pygrabber's DirectShow enumeration order;
+        # opening must use the same DSHOW backend for indices to line up with names.
+        return cv2.CAP_DSHOW
+    return cv2.CAP_ANY
 
 
 def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResult:
@@ -66,6 +71,7 @@ def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResul
 
 MAX_PROBE_INDEX = 10
 AVFOUNDATION_BACKEND_NAME = "AVFOUNDATION"
+DSHOW_BACKEND_NAME = "DSHOW"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -161,9 +167,40 @@ def _avf_device_records() -> list[AvfDeviceRecord]:
     ]
 
 
+def _dshow_names_to_webcam_infos(names: list[str]) -> list[WebcamInfoNamed]:
+    """Pure: DirectShow's own enumeration order IS the cv2 CAP_DSHOW index order,
+    so names keep their given order — unlike AVFoundation, this is never sorted.
+    """
+    return [
+        WebcamInfoNamed(index=index, backend=DSHOW_BACKEND_NAME, name=name)
+        for index, name in enumerate(names)
+    ]
+
+
+def _dshow_device_names() -> list[str]:
+    """win32-only adapter: reads real devices via pygrabber, no camera ever opened.
+
+    pygrabber has no type stubs and is win32-only, so this function is the sole
+    place where its untyped surface is touched; every value is converted to
+    `str` immediately, on the way into the typed list.
+    """
+    # pygrabber wraps DirectShow's COM interfaces; pyright cannot see them statically,
+    # and the package is absent on non-win32 platforms entirely.
+    from pygrabber.dshow_graph import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
+        FilterGraph,
+    )
+
+    return [
+        str(name)  # pyright: ignore[reportUnknownArgumentType]
+        for name in FilterGraph().get_input_devices()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    ]
+
+
 def list_webcams(max_index: int = MAX_PROBE_INDEX) -> list[WebcamInfo]:
     if sys.platform == "darwin":
         return list(_avf_records_to_webcam_infos(_avf_device_records()))
+    if sys.platform == "win32":
+        return list(_dshow_names_to_webcam_infos(_dshow_device_names()))
     return _list_webcams_by_probe(max_index)
 
 
