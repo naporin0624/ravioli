@@ -10,8 +10,10 @@ from poc5_polytrace import (
     apply_shatter,
     band_polygons,
     build_soup,
+    combine_person_masks,
     compute_thresholds,
     fill_color,
+    gate_field,
     render_soup,
     seed_of,
     to_luminance,
@@ -262,3 +264,32 @@ class TestRenderSoup:
         empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
         render_soup(canvas, empty, Mode.FILL, canvas.copy())
         assert int(canvas.sum()) == 0
+
+
+class TestCombinePersonMasks:
+    def test_union_of_instances(self) -> None:
+        masks = np.zeros((2, 4, 4), dtype=np.float32)
+        masks[0, 0:2, 0:2] = 1.0
+        masks[1, 2:4, 2:4] = 1.0
+        out = combine_person_masks(masks, out_size=(4, 4))
+        assert out.dtype == np.uint8
+        assert int(out[0, 0]) == 255 and int(out[3, 3]) == 255
+        assert int(out[0, 3]) == 0
+
+    def test_resizes_to_out_size(self) -> None:
+        masks = np.ones((1, 4, 4), dtype=np.float32)
+        assert combine_person_masks(masks, out_size=(8, 6)).shape == (6, 8)
+
+    def test_no_instances_gives_empty_mask(self) -> None:
+        masks = np.zeros((0, 4, 4), dtype=np.float32)
+        assert int(combine_person_masks(masks, out_size=(4, 4)).sum()) == 0
+
+
+class TestGateField:
+    def test_zeroes_outside_mask(self) -> None:
+        field = np.full((4, 4), 200, dtype=np.uint8)
+        mask = np.zeros((4, 4), dtype=np.uint8)
+        mask[1:3, 1:3] = 255
+        gated = gate_field(field, mask)
+        assert int(gated[0, 0]) == 0
+        assert int(gated[2, 2]) == 200

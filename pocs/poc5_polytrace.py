@@ -15,7 +15,9 @@ import cv2
 import mapbox_earcut
 import numpy as np
 import numpy.typing as npt
+import torch
 from cv2.typing import MatLike
+from ultralytics import YOLO
 
 ColorBGR = tuple[int, int, int]
 Loop = npt.NDArray[np.float32]
@@ -258,3 +260,45 @@ def render_soup(
                 cv2.fillPoly(canvas, [points[t]], color, cv2.LINE_AA)
             case _ as unreachable:
                 assert_never(unreachable)
+
+
+PERSON_CLASS_ID = 0
+MASK_BINARY_THRESHOLD = 0.5
+SEG_MODEL_PATH = "yolo11n-seg.pt"
+
+
+def combine_person_masks(
+    masks: npt.NDArray[np.float32], out_size: tuple[int, int]
+) -> npt.NDArray[np.uint8]:
+    """インスタンスマスク群の和集合を 0/255 の uint8 で out_size=(w, h) に返す。"""
+    width, height = out_size
+    if masks.shape[0] == 0:
+        return np.zeros((height, width), dtype=np.uint8)
+    union = (masks.max(axis=0) >= MASK_BINARY_THRESHOLD).astype(np.uint8) * 255
+    resized = cv2.resize(union, (width, height), interpolation=cv2.INTER_NEAREST)
+    return resized.astype(np.uint8)
+
+
+def gate_field(
+    field: npt.NDArray[np.uint8], person_mask: npt.NDArray[np.uint8]
+) -> npt.NDArray[np.uint8]:
+    """輝度フィールドを人物マスクでゲートする(人物外 = 0 → バンド輪郭が体内だけを走る)。"""
+    gated: npt.NDArray[np.uint8] = np.where(person_mask > 0, field, np.uint8(0))
+    return gated
+
+
+class PersonSegmenter:
+    """yolo11n-seg の person セグメンテーション。初回 predict でモデルを自動 DL する。"""
+
+    def __init__(self, model_path: str = SEG_MODEL_PATH) -> None:
+        self._model = YOLO(model_path)
+
+    def person_mask(self, frame_bgr: MatLike, out_size: tuple[int, int]) -> npt.NDArray[np.uint8]:
+        result = self._model.predict(frame_bgr, classes=[PERSON_CLASS_ID], verbose=False)[0]
+        if result.masks is None:
+            width, height = out_size
+            return np.zeros((height, width), dtype=np.uint8)
+        raw = result.masks.data
+        raw_np = raw.cpu().numpy() if isinstance(raw, torch.Tensor) else raw
+        masks = raw_np.astype(np.float32)
+        return combine_person_masks(masks, out_size)
