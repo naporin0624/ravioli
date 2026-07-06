@@ -31,6 +31,13 @@ from web_cam_mask.core.frames import (
     bgr_to_rgba,
     synthetic_rgba_frame,
 )
+from web_cam_mask.core.pipeline import (
+    CaptureEnded,
+    CaptureFailed,
+    PipelineConfig,
+    SegmenterLike,
+    run_pipeline,
+)
 from web_cam_mask.core.sink import (
     FrameSink,
     SinkCreateResult,
@@ -44,6 +51,8 @@ __all__ = [
     "CameraOpenFailed",
     "CameraOpenResult",
     "CameraSource",
+    "CaptureEnded",
+    "CaptureFailed",
     "EndOfStream",
     "FpsMeter",
     "FpsSummary",
@@ -52,8 +61,10 @@ __all__ = [
     "FrameSink",
     "FrameSource",
     "PersonSegmenter",
+    "PipelineConfig",
     "ReadFailed",
     "RgbaFrame",
+    "SegmenterLike",
     "SinkCreateResult",
     "SyntheticSource",
     "SyphonSink",
@@ -65,5 +76,6 @@ __all__ = [
     "open_camera",
     "read_frame",
     "release_source",
+    "run_pipeline",
     "synthetic_rgba_frame",
 ]
