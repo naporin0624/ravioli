@@ -7,6 +7,8 @@
   - 特定人物は複数設定できると良い
 - https://github.com/napolab/fx-demo の trace のような wired track ができると良い
 - 結果は spout/syphon で出力すること
+- gui, cli で同じ module を参照したいので core を作って欲しい
+ - cli --> core, gui --> core で依存を一箇所にしつつ cli, gui の違いを renderer の違いにする
 
 ## project rules
 
