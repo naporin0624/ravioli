@@ -44,6 +44,29 @@ class TestCreateSink:
         assert isinstance(result, UnsupportedPlatform)
         assert result.platform == "linux"
 
+    def test_win32_platform_creates_spout_sink(self, monkeypatch) -> None:  # noqa: ANN001
+        import ravioli.core.sink as sink_module
+
+        captured: dict[str, object] = {}
+
+        def fake_open(server_name: str, *, invert: bool) -> SpoutSink:
+            captured["server_name"] = server_name
+            captured["invert"] = invert
+            return SpoutSink(sender=FakeSpoutSender(), gl_format=6408, invert=invert)
+
+        monkeypatch.setattr(sink_module, "_open_spout_sink", fake_open)
+
+        result = create_sink("test-server", platform="win32", flip=True)
+
+        assert isinstance(result, SpoutSink)
+        assert captured == {"server_name": "test-server", "invert": False}
+
+    def test_other_platform_still_unsupported(self) -> None:
+        result = create_sink("test-server", platform="linux")
+
+        assert isinstance(result, UnsupportedPlatform)
+        assert result.platform == "linux"
+
 
 class TestModuleImportsWithoutSyphon:
     def test_module_exposes_public_api(self) -> None:

@@ -127,7 +127,8 @@ class SpoutSink:
     The WGL context (created by the caller via createOpenGL) has thread
     affinity, so publish() must run on the same thread that built the sender.
     gl_format is resolved once at construction to avoid importing SpoutGL per
-    frame; invert is the sendImage bInvert flag (see PoC-confirmed value).
+    frame; invert is the sendImage bInvert flag: False keeps a top-left-origin
+    RGBA frame upright in a Spout receiver.
     """
 
     def __init__(
@@ -153,15 +154,34 @@ class UnsupportedPlatform:
     platform: str
 
 
-type SinkCreateResult = SyphonSink | UnsupportedPlatform
+type SinkCreateResult = SyphonSink | SpoutSink | UnsupportedPlatform
+
+
+# SpoutGL は win32-only。macOS では未インストールなので import に reportMissingImports、
+# Windows では resolve するがスタブ無しで reportMissingTypeStubs が出る。両方を ignore して
+# どちらの OS でも pyright green にする(reportUnnecessaryTypeIgnoreComment は off なので、
+# 片方の rule が発火しないプラットフォームでも unnecessary 警告は出ない — 実測確認済み)。
+def _open_spout_sink(server_name: str, *, invert: bool) -> SpoutSink:
+    import SpoutGL  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
+
+    sender = SpoutGL.SpoutSender()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    # createOpenGL は sendImage の前に、publish と同じスレッド上で呼ぶ必要がある。
+    sender.createOpenGL()  # pyright: ignore[reportUnknownMemberType]
+    sender.setSenderName(server_name)  # pyright: ignore[reportUnknownMemberType]
+    gl_rgba: int = SpoutGL.enums.GL_RGBA  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    return SpoutSink(sender=sender, gl_format=gl_rgba, invert=invert)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def create_sink(
     server_name: str, *, flip: bool = True, platform: str = sys.platform
 ) -> SinkCreateResult:
-    if platform != "darwin":
-        return UnsupportedPlatform(platform=platform)
-    from syphon import SyphonMetalServer  # pyright: ignore[reportMissingTypeStubs]
+    if platform == "darwin":
+        from syphon import SyphonMetalServer  # pyright: ignore[reportMissingTypeStubs]
 
-    server = SyphonMetalServer(server_name)
-    return SyphonSink(server=server, flip=flip)
+        server = SyphonMetalServer(server_name)
+        return SyphonSink(server=server, flip=flip)
+    if platform == "win32":
+        # flip(=Syphon 基準の「正立にする」) を Spout の bInvert 意味へ変換。
+        # PoC6 で invert=False が正立と確定 → flip=True を invert=False に対応させる。
+        return _open_spout_sink(server_name, invert=not flip)
+    return UnsupportedPlatform(platform=platform)
