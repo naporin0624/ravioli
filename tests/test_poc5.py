@@ -6,6 +6,7 @@ from poc5_polytrace import (
     FLOATS_PER_VERTEX,
     PALETTE_BGR,
     PolygonWithHoles,
+    apply_shatter,
     band_polygons,
     build_soup,
     compute_thresholds,
@@ -182,3 +183,40 @@ class TestBuildSoup:
         field = np.zeros((40, 40), dtype=np.uint8)
         soup = build_soup(field, thresholds=(100.0,), tolerance=1.0)
         assert soup.shape == (0, FLOATS_PER_VERTEX)
+
+
+def _sample_soup() -> np.ndarray:
+    soup, _ = triangulate_band([_square_poly(10.0)], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
+    return soup
+
+
+class TestApplyShatter:
+    def test_zero_params_is_identity(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=1.0, explode=0.0, rotate=0.0, jitter=0.0)
+        np.testing.assert_array_equal(out, soup)
+
+    def test_input_is_not_mutated(self) -> None:
+        soup = _sample_soup()
+        original = soup.copy()
+        apply_shatter(soup, time_sec=1.0, explode=0.3, rotate=1.0, jitter=0.5)
+        np.testing.assert_array_equal(soup, original)
+
+    def test_explode_shifts_by_seed_direction(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=0.0, explode=0.1, rotate=0.0, jitter=0.0)
+        seed = float(soup[0, 4])
+        k = 0.1 * (0.2 + 0.8 * seed)
+        expected_dx = math.cos(seed * 2.0 * math.pi) * k
+        assert float(out[0, 0] - soup[0, 0]) == pytest.approx(expected_dx, abs=1e-6)
+
+    def test_rotation_preserves_distance_to_centroid(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=2.0, explode=0.0, rotate=1.5, jitter=0.0)
+        d_before = np.hypot(soup[:, 0] - soup[:, 2], soup[:, 1] - soup[:, 3])
+        d_after = np.hypot(out[:, 0] - soup[:, 2], out[:, 1] - soup[:, 3])
+        np.testing.assert_allclose(d_after, d_before, rtol=1e-5)
+
+    def test_empty_soup_passthrough(self) -> None:
+        empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+        assert apply_shatter(empty, 1.0, 0.5, 0.5, 0.5).shape == (0, FLOATS_PER_VERTEX)

@@ -176,3 +176,29 @@ def build_soup(
     if not chunks:
         return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
     return np.concatenate(chunks)
+
+
+def apply_shatter(
+    soup: npt.NDArray[np.float32],
+    time_sec: float,
+    explode: float,
+    rotate: float,
+    jitter: float,
+) -> npt.NDArray[np.float32]:
+    """デモ WGSL vs のシャード変形の CPU 移植。soup は破壊しない。"""
+    if soup.size == 0 or (explode == 0.0 and rotate == 0.0 and jitter == 0.0):
+        return soup
+    out = soup.copy()
+    seed = soup[:, 4]
+    angle = (
+        rotate * time_sec * (seed - 0.5) * 4.0
+        + jitter * np.sin(time_sec * (1.0 + seed * 5.0)) * 0.5
+    )
+    cos_a = np.cos(angle)
+    sin_a = np.sin(angle)
+    rel_x = soup[:, 0] - soup[:, 2]
+    rel_y = soup[:, 1] - soup[:, 3]
+    spread = explode * (0.2 + 0.8 * seed)
+    out[:, 0] = soup[:, 2] + rel_x * cos_a - rel_y * sin_a + np.cos(seed * 2.0 * np.pi) * spread
+    out[:, 1] = soup[:, 3] + rel_x * sin_a + rel_y * cos_a + np.sin(seed * 2.0 * np.pi) * spread
+    return out
