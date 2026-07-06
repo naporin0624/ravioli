@@ -125,7 +125,10 @@ def band_polygons(
     """
     mask = (field >= threshold).astype(np.uint8)
     contours, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    if hierarchy is None:
+    # cv2's stubs declare hierarchy as never-None, but at runtime findContours
+    # returns None (not an empty array) when the mask has zero contours -
+    # verified empirically; test_empty_field_yields_nothing exercises this path.
+    if hierarchy is None:  # pyright: ignore[reportUnnecessaryComparison]
         return []
     simplified = [_simplify_contour(c, tolerance) for c in contours]
     # hierarchy[0][i] = [next, prev, first_child, parent]

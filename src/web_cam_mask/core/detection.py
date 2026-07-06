@@ -52,7 +52,7 @@ class PersonSegmenter:
         # includes padding rows/cols) — without it, combine_person_masks' resize to
         # out_size compresses the mask vertically/horizontally and leaks unmasked
         # strips past the real head/feet extents.
-        result = self._model.predict(
+        result = self._model.predict(  # pyright: ignore[reportUnknownMemberType]
             frame_bgr, classes=[PERSON_CLASS_ID], retina_masks=True, verbose=False
         )[0]
         if result.masks is None:

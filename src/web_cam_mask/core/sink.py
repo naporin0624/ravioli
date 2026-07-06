@@ -4,9 +4,12 @@ import sys
 from dataclasses import dataclass
 from typing import Protocol
 
-from syphon import SyphonMetalServer, SyphonServerDirectory
-from syphon.utils.numpy import copy_image_to_mtl_texture
-from syphon.utils.raw import create_mtl_texture
+from syphon import (  # pyright: ignore[reportMissingTypeStubs]
+    SyphonMetalServer,
+    SyphonServerDirectory,
+)
+from syphon.utils.numpy import copy_image_to_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
+from syphon.utils.raw import create_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
 
 from web_cam_mask.core.frames import RgbaFrame
 
@@ -66,7 +69,12 @@ class SyphonSink:
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
-        self._texture = _ensure_texture(self._texture, self._server.device, width, height)
+        self._texture = _ensure_texture(
+            self._texture,
+            self._server.device,  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+            width,
+            height,
+        )
         copy_image_to_mtl_texture(frame_rgba, self._texture)
         self._server.publish_frame_texture(self._texture, is_flipped=self._flip)
         # Required every publish, not just on discovery: see _make_run_loop_pump.

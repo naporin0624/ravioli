@@ -43,6 +43,7 @@ pythonVersion = "3.12"
 include = ["src", "tests", "pocs"]
 extraPaths = ["pocs"]
 typeCheckingMode = "standard"
+strict = ["src"]
 venvPath = "."
 venv = ".venv"
 

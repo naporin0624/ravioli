@@ -142,17 +142,22 @@ def _avf_device_records() -> list[AvfDeviceRecord]:
     bridge conversion) immediately, on the way into the typed `AvfDeviceRecord`.
     """
     # pyobjc frameworks expose symbols dynamically; pyright cannot see them statically.
-    from AVFoundation import (
-        AVCaptureDevice,  # pyright: ignore[reportAttributeAccessIssue]
-        AVMediaTypeMuxed,  # pyright: ignore[reportAttributeAccessIssue]
-        AVMediaTypeVideo,  # pyright: ignore[reportAttributeAccessIssue]
+    from AVFoundation import (  # pyright: ignore[reportMissingTypeStubs]
+        AVCaptureDevice,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
+        AVMediaTypeMuxed,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
+        AVMediaTypeVideo,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
     )
 
-    video = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeVideo))
-    muxed = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeMuxed))
+    # noqa: E501 below - each line's pyright ignore must sit on the exact diagnostic
+    # line, so the rule-name list cannot be wrapped to stay under ruff's line-length.
+    video = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeVideo))  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
+    muxed = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeMuxed))  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
     return [
-        AvfDeviceRecord(unique_id=str(device.uniqueID()), name=str(device.localizedName()))
-        for device in video + muxed
+        AvfDeviceRecord(
+            unique_id=str(device.uniqueID()),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
+            name=str(device.localizedName()),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
+        )
+        for device in video + muxed  # pyright: ignore[reportUnknownVariableType]
     ]
 
 
