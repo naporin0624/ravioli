@@ -148,7 +148,7 @@ def _avf_device_records() -> list[AvfDeviceRecord]:
     bridge conversion) immediately, on the way into the typed `AvfDeviceRecord`.
     """
     # pyobjc frameworks expose symbols dynamically; pyright cannot see them statically.
-    from AVFoundation import (  # pyright: ignore[reportMissingTypeStubs]
+    from AVFoundation import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
         AVCaptureDevice,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
         AVMediaTypeMuxed,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
         AVMediaTypeVideo,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
