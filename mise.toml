@@ -1,0 +1,11 @@
+[tools]
+uv = "0.11.8"
+node = "24"
+pnpm = "10.33.2"
+
+[settings]
+experimental = true
+python.uv_venv_auto = "create|source"
+
+[hooks]
+postinstall = "uv sync"

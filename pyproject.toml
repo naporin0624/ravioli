@@ -1,0 +1,49 @@
+[project]
+name = "web-cam-mask"
+version = "0.1.0"
+description = "Webcam face masking with few-shot learned identities, output via Spout/Syphon"
+readme = "README.md"
+authors = [
+    { name = "napochaan", email = "naporin0624@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dearpygui",
+    "opencv-python",
+    "numpy",
+    "typer",
+    "ultralytics",
+    "insightface",
+    "onnxruntime",
+    "syphon-python ; sys_platform == 'darwin'",
+    "SpoutGL ; sys_platform == 'win32'",
+    "pydantic>=2.13.4",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "pytest",
+    "pyright>=1.1.411",
+]
+
+[project.scripts]
+web-cam-mask = "web_cam_mask.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pyright]
+pythonVersion = "3.12"
+include = ["src", "tests"]
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
