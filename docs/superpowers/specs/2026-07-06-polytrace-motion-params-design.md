@@ -88,6 +88,6 @@ canvas 合成(fill + render_soup)は毎 tick 現在フレームで実行
 
 ## 成功条件
 
-1. デフォルト起動(`uv run web-cam-mask 0`)の見た目・fps が現状と不変(全テスト green + 実測 fps ≥ 55)
+1. デフォルト起動(`uv run ravioli 0`)の見た目・fps が現状と不変(全テスト green + 実測 fps ≥ 55)
 2. `--lfo-depth 0 --smooth 0.6 --effect-fps 15` で 3 症状すべての緩和を目視確認
 3. pyright strict / ruff green

@@ -319,7 +319,7 @@ def live(
     camera: Annotated[int, typer.Option(help="Camera device index (AVFoundation).")] = 0,
     duration: Annotated[float, typer.Option(help="Seconds to run.")] = 10.0,
     det_size: Annotated[int, typer.Option(help="Square detector input size.")] = 640,
-    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "web-cam-mask-poc2",
+    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "ravioli-poc2",
     flip: Annotated[
         bool, typer.Option("--flip/--no-flip", help="Publish frames as vertically flipped.")
     ] = True,

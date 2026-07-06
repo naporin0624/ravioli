@@ -8,7 +8,7 @@
 
 ## ゴール
 
-`web-cam-mask 0` の Syphon 出力が **55fps 以上で持続**(60Hz tick、fx p50 ≤ 14ms)。カメラ 30fps・seg ~26Hz は不変。エフェクトの動きが視覚的に 60fps。
+`ravioli 0` の Syphon 出力が **55fps 以上で持続**(60Hz tick、fx p50 ≤ 14ms)。カメラ 30fps・seg ~26Hz は不変。エフェクトの動きが視覚的に 60fps。
 
 ## 設計
 
@@ -55,7 +55,7 @@
 
 ## 成功条件
 
-1. `uv run web-cam-mask 0` の定期ログで **fps ≥ 55 が持続**(この Mac、gated、カメラ 30fps)
+1. `uv run ravioli 0` の定期ログで **fps ≥ 55 が持続**(この Mac、gated、カメラ 30fps)
 2. process_frame p50 ≤ 14ms @ 1080p(プロファイルで段階別に記録)
 3. エフェクト(LFO/shatter)の動きが 30fps 時と比べ視覚的に滑らか(shatter パラメータ付き実行で確認)
 4. 品質ゲート全 green、preview の見た目退行なし(video モードの色味不変)

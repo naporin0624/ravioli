@@ -11,7 +11,7 @@ from syphon import (  # pyright: ignore[reportMissingTypeStubs]
 from syphon.utils.numpy import copy_image_to_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
 from syphon.utils.raw import create_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
 
-from web_cam_mask.core.frames import RgbaFrame
+from ravioli.core.frames import RgbaFrame
 
 RUN_LOOP_PUMP_INTERVAL_S = 0.001
 

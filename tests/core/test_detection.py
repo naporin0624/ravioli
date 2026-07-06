@@ -1,6 +1,6 @@
 import numpy as np
 
-from web_cam_mask.core.detection import combine_person_masks, dilate_mask
+from ravioli.core.detection import combine_person_masks, dilate_mask
 
 
 class TestCombinePersonMasks:

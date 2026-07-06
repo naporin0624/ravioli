@@ -13,7 +13,7 @@
 
 ## ゴール
 
-`web-cam-mask --web-cam-list` でカメラ列挙、`web-cam-mask <id>` で headless パイプライン(カメラ → 人物 polytrace マスク → Syphon)が **30fps 必達・カメラが対応すれば 60fps** で回る「使えるアプリ」。実行は常に無期限(Ctrl+C で終了。duration パラメータは持たない — 2026-07-06 ステークホルダー決定)。GUI は次フェーズ(Dear PyGui)、Spout は最終フェーズ。
+`ravioli --web-cam-list` でカメラ列挙、`ravioli <id>` で headless パイプライン(カメラ → 人物 polytrace マスク → Syphon)が **30fps 必達・カメラが対応すれば 60fps** で回る「使えるアプリ」。実行は常に無期限(Ctrl+C で終了。duration パラメータは持たない — 2026-07-06 ステークホルダー決定)。GUI は次フェーズ(Dear PyGui)、Spout は最終フェーズ。
 
 ## アーキテクチャ
 
@@ -63,7 +63,7 @@ PoC ファイル(pocs/poc5_polytrace.py)は**無変更で残す**(ロードマ�
 @dataclass(frozen=True)
 class PipelineConfig:
     camera_index: int
-    server_name: str          # 既定 "web-cam-mask"
+    server_name: str          # 既定 "ravioli"
     params: PolytraceParams
     gate_to_persons: bool     # gate の所有はここ
     mask_dilate_px: int       # 働き解像度 px、既定 0(2026-07-06 ステークホルダー決定、--dilate で任意)
@@ -84,16 +84,16 @@ def run_pipeline(
 
 ### `core/capture.py`(追記)
 
-- `camera.py` の `WebcamInfo` / `list_webcams` / `format_webcam_line`(+ AVFoundation backend 選択)を core へ移動し、`src/web_cam_mask/camera.py` は**削除**。cli → core の依存一本化(CLAUDE.md 要件)。
+- `camera.py` の `WebcamInfo` / `list_webcams` / `format_webcam_line`(+ AVFoundation backend 選択)を core へ移動し、`src/ravioli/camera.py` は**削除**。cli → core の依存一本化(CLAUDE.md 要件)。
 - `open_camera(index, fps_request: float | None = None)` に拡張: open 成功後に `capture.set(cv2.CAP_PROP_FPS, fps_request)`(ベストエフォート。カメラ非対応なら黙って既定 fps)。実際の値は `capture.get(cv2.CAP_PROP_FPS)` で CLI がログする。
 
 ### `cli.py`(書き換え)
 
 typer のまま:
 
-- `web-cam-mask --web-cam-list` — 既存挙動(core.capture 参照に変更)
-- `web-cam-mask [CAMERA_ID]` — headless パイプライン起動(bare は camera 0)。GUI 起動は本フェーズで外す(gui.py スタブは残置、Phase GUI で復帰)
-- オプション: `--mode fill|wire|video`(既定 video)/ `--bands` / `--spread` / `--tolerance` / `--working-width` / `--gate/--no-gate`(既定 gate)/ `--dilate`(働き px、既定 0、2026-07-06 ステークホルダー決定、--dilate で任意)/ `--server-name`(既定 "web-cam-mask")/ `--camera-fps`(カメラへの fps リクエスト、既定 60、ベストエフォート)。**duration オプションは無し**(常に Ctrl+C 終了)
+- `ravioli --web-cam-list` — 既存挙動(core.capture 参照に変更)
+- `ravioli [CAMERA_ID]` — headless パイプライン起動(bare は camera 0)。GUI 起動は本フェーズで外す(gui.py スタブは残置、Phase GUI で復帰)
+- オプション: `--mode fill|wire|video`(既定 video)/ `--bands` / `--spread` / `--tolerance` / `--working-width` / `--gate/--no-gate`(既定 gate)/ `--dilate`(働き px、既定 0、2026-07-06 ステークホルダー決定、--dilate で任意)/ `--server-name`(既定 "ravioli")/ `--camera-fps`(カメラへの fps リクエスト、既定 60、ベストエフォート)。**duration オプションは無し**(常に Ctrl+C 終了)
 - 実物構築 → `run_pipeline` 呼び出し → exit code 透過
 
 ### 依存
@@ -111,7 +111,7 @@ typer のまま:
   - seg 呼び出し回数 ≤ フレーム数(latest-wins が効いている)
   - fake source は既存の `CameraSource(capture=FakeCaptureDevice([...]))` パターン(tests/core/test_capture.py)を使い、フレーム枯渇 → EndOfStream でテストを終端させる(duration が無いため)
 - **cli**: 既存 CliRunner テストを core.capture 参照へ更新 + `<id>` 起動が `run_pipeline` に正しい config を渡すこと(内部の `_run_headless` を monkeypatch)。
-- **live 実測**(最終検証): `web-cam-mask 0` で gated **30fps 以上**を確認し、`--camera-fps 60` でカメラの実 fps とパイプライン fps を記録(60fps はストレッチ — カメラ対応依存)。届かない場合は seg 間引き(N フレームに 1 回)を追加ノブとして検討する — が、これは実測後の判断。
+- **live 実測**(最終検証): `ravioli 0` で gated **30fps 以上**を確認し、`--camera-fps 60` でカメラの実 fps とパイプライン fps を記録(60fps はストレッチ — カメラ対応依存)。届かない場合は seg 間引き(N フレームに 1 回)を追加ノブとして検討する — が、これは実測後の判断。
 
 ## 明示的スコープ外
 
@@ -123,7 +123,7 @@ typer のまま:
 
 ## 成功条件
 
-1. `uv run web-cam-mask --web-cam-list` がカメラを列挙する
-2. `uv run web-cam-mask 0` が無期限で回り、Syphon "web-cam-mask" に人物全員が polytrace 化された映像が出る(初回マスク前に素顔が流れない)。Ctrl+C でクリーン終了
+1. `uv run ravioli --web-cam-list` がカメラを列挙する
+2. `uv run ravioli 0` が無期限で回り、Syphon "ravioli" に人物全員が polytrace 化された映像が出る(初回マスク前に素顔が流れない)。Ctrl+C でクリーン終了
 3. render loop 実測 **30fps 以上必達**(gated、この Mac)。ストレッチ: カメラが 60fps 対応なら **~60fps**(`--camera-fps 60` 既定)— 実測値を記録
 4. 品質ゲート(ruff / pyright / pytest)全 green、既存テスト無退行

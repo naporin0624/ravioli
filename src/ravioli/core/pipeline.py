@@ -19,22 +19,22 @@ import numpy as np
 import numpy.typing as npt
 from cv2.typing import MatLike
 
-from web_cam_mask.core.capture import (
+from ravioli.core.capture import (
     EndOfStream,
     FrameReadyBgr,
     FrameSource,
     ReadFailed,
     read_frame_bgr,
 )
-from web_cam_mask.core.detection import dilate_mask
-from web_cam_mask.core.effects.polytrace import (
+from ravioli.core.detection import dilate_mask
+from ravioli.core.effects.polytrace import (
     PolytraceParams,
     PolytraceState,
     process_frame,
     working_size,
 )
-from web_cam_mask.core.frames import FpsMeter, Rotation, bgr_to_rgba, rotate_bgr
-from web_cam_mask.core.sink import FrameSink
+from ravioli.core.frames import FpsMeter, Rotation, bgr_to_rgba, rotate_bgr
+from ravioli.core.sink import FrameSink
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
 FPS_REPORT_INTERVAL_S = 2.0
@@ -55,7 +55,7 @@ class SegmenterLike(Protocol):
 @dataclass(frozen=True)
 class PipelineConfig:
     camera_index: int
-    server_name: str = "web-cam-mask"
+    server_name: str = "ravioli"
     params: PolytraceParams = field(default_factory=PolytraceParams)
     gate_to_persons: bool = True
     mask_dilate_px: int = DEFAULT_MASK_DILATE_PX

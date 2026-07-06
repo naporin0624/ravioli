@@ -541,7 +541,7 @@ def live(
         float, typer.Option(help="Cosine decision threshold.")
     ] = DEFAULT_THRESHOLD,
     det_size: Annotated[int, typer.Option(help="Square detector input size.")] = 640,
-    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "web-cam-mask-poc3",
+    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "ravioli-poc3",
     store_path: Annotated[Path, typer.Option(help="Enrollment JSON path.")] = DEFAULT_STORE_PATH,
     flip: Annotated[
         bool, typer.Option("--flip/--no-flip", help="Publish frames as vertically flipped.")

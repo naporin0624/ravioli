@@ -1,5 +1,5 @@
 [project]
-name = "web-cam-mask"
+name = "ravioli"
 version = "0.1.0"
 description = "Webcam face masking with few-shot learned identities, output via Spout/Syphon"
 readme = "README.md"
@@ -32,7 +32,7 @@ dev = [
 ]
 
 [project.scripts]
-web-cam-mask = "web_cam_mask.cli:app"
+ravioli = "ravioli.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]

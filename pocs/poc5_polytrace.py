@@ -24,7 +24,7 @@ from cv2.typing import MatLike
 from ultralytics import YOLO
 
 if TYPE_CHECKING:
-    from web_cam_mask.core import CameraSource, SyphonSink
+    from ravioli.core import CameraSource, SyphonSink
 
 ColorBGR = tuple[int, int, int]
 Loop = npt.NDArray[np.float32]
@@ -342,7 +342,7 @@ DEFAULT_WORKING_WIDTH = 120
 DEFAULT_MODE = Mode.VIDEO
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
-SYPHON_SERVER_NAME = "web-cam-mask-poc5"
+SYPHON_SERVER_NAME = "ravioli-poc5"
 FPS_REPORT_INTERVAL_S = 2.0
 
 
@@ -435,7 +435,7 @@ def live_should_continue(elapsed_sec: float, duration_sec: float) -> bool:
 
 
 def _run_live(args: argparse.Namespace) -> int:
-    from web_cam_mask.core import CameraOpenFailed, CameraSource, open_camera, release_source
+    from ravioli.core import CameraOpenFailed, CameraSource, open_camera, release_source
 
     opened = open_camera(args.camera)
     match opened:
@@ -456,7 +456,7 @@ def _run_live(args: argparse.Namespace) -> int:
 
 
 def _run_live_publish(args: argparse.Namespace, source: CameraSource) -> int:
-    from web_cam_mask.core import SyphonSink, UnsupportedPlatform, create_sink
+    from ravioli.core import SyphonSink, UnsupportedPlatform, create_sink
 
     sink_result = create_sink(SYPHON_SERVER_NAME, platform=sys.platform)
     match sink_result:
@@ -477,7 +477,7 @@ def _run_live_publish(args: argparse.Namespace, source: CameraSource) -> int:
 
 
 def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonSink) -> int:
-    from web_cam_mask.core import (
+    from ravioli.core import (
         EndOfStream,
         FpsMeter,
         FrameReady,

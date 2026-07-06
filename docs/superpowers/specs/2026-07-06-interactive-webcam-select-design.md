@@ -5,7 +5,7 @@ Status: Approved by stakeholder (conversation)
 
 ## Goal
 
-`web-cam-mask` を引数なしで起動したとき、camera 0 で即起動する現行挙動をやめ、
+`ravioli` を引数なしで起動したとき、camera 0 で即起動する現行挙動をやめ、
 利用可能な webcam を矢印キーで選択する対話UIを表示してから、選択された
 camera index でパイプラインを起動する。
 

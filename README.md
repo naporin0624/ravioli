@@ -1,4 +1,4 @@
-# web-cam-mask
+# ravioli
 
 Webcam face masking with few-shot learned identities, output via Spout/Syphon.
 
@@ -20,26 +20,26 @@ Python 3.12 が必要です(`>=3.12,<3.13`)。Syphon 出力のため実行は ma
 
 ## CLI の実行方法
 
-エントリポイントは `web-cam-mask`(実体は `web_cam_mask.cli:app`)。`uv run` 経由で実行します。
+エントリポイントは `ravioli`(実体は `ravioli.cli:app`)。`uv run` 経由で実行します。
 
 ### 利用可能な webcam の一覧
 
 ```sh
-uv run web-cam-mask --web-cam-list
+uv run ravioli --web-cam-list
 ```
 
 ### カメラを指定して起動
 
 ```sh
-uv run web-cam-mask 0
+uv run ravioli 0
 ```
 
-指定したカメラを開き、人物マスク処理をかけた映像を Syphon サーバー(既定名 `web-cam-mask`)へ publish し続けます。停止は `Ctrl+C`。
+指定したカメラを開き、人物マスク処理をかけた映像を Syphon サーバー(既定名 `ravioli`)へ publish し続けます。停止は `Ctrl+C`。
 
 ### カメラ指定なしで起動(対話選択)
 
 ```sh
-uv run web-cam-mask
+uv run ravioli
 ```
 
 ターミナルが対話可能(TTY)なら、検出された webcam を矢印キーで選ぶプロンプトが出ます。非 TTY(パイプ実行など)の場合はエラーメッセージを出して終了コード 1 で終わります。
@@ -60,14 +60,14 @@ uv run web-cam-mask
 | `--effect-fps` | `0` | シャード再構築レート Hz。`0` = 毎 render tick。下げるとコマ送りの見た目になる |
 | `--gate` / `--no-gate` | `--gate` | 検出した人物のみマスク / フレーム全体にエフェクト |
 | `--dilate` | `0` | マスクの膨張半径 (working px、安全マージン) |
-| `--server-name` | `web-cam-mask` | Syphon サーバー名 |
+| `--server-name` | `ravioli` | Syphon サーバー名 |
 | `--camera-fps` | `60` | カメラへ要求する fps(ベストエフォート。非対応ならカメラ既定値) |
 | `--render-fps` | `60` | レンダーループの固定 tick レート(カメラ fps とは独立) |
 
 例: ワイヤーフレーム表示・フレーム全体・30fps 出力
 
 ```sh
-uv run web-cam-mask 0 --mode wire --no-gate --render-fps 30
+uv run ravioli 0 --mode wire --no-gate --render-fps 30
 ```
 
 ### 動きに関するパラメータの振る舞い
@@ -100,14 +100,14 @@ polytrace は輝度を `--bands` 本のしきい値で輪切りにして輪郭(�
 #### 組み合わせ例: 動きを全体的に落ち着かせる
 
 ```sh
-uv run web-cam-mask 0 --lfo-depth 0 --smooth 0.6 --effect-fps 15
+uv run ravioli 0 --lfo-depth 0 --smooth 0.6 --effect-fps 15
 ```
 
 脈動なし・震えなし・15Hz のコマ送りシャードになります。
 
 ### 出力の受け側
 
-Syphon クライアント(OBS の Syphon ソース、Magic、TouchDesigner など)から `web-cam-mask` サーバーを選択すると映像を受け取れます。
+Syphon クライアント(OBS の Syphon ソース、Magic、TouchDesigner など)から `ravioli` サーバーを選択すると映像を受け取れます。
 
 ### 終了コード
 

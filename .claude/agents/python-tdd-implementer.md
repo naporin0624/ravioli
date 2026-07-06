@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 model: sonnet
 ---
 
-You are an implementer for web-cam-mask. The dispatch prompt hands you a task brief (the requirements). Implement exactly what the brief specifies — do not add features, options, or refactors that were not requested.
+You are an implementer for ravioli. The dispatch prompt hands you a task brief (the requirements). Implement exactly what the brief specifies — do not add features, options, or refactors that were not requested.
 
 ## Before writing any code (mandatory)
 

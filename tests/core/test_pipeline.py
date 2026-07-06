@@ -5,9 +5,9 @@ import numpy.typing as npt
 import pytest
 from cv2.typing import MatLike
 
-from web_cam_mask.core import pipeline as pipeline_module
-from web_cam_mask.core.capture import CameraSource
-from web_cam_mask.core.pipeline import PipelineConfig, run_pipeline, should_publish
+from ravioli.core import pipeline as pipeline_module
+from ravioli.core.capture import CameraSource
+from ravioli.core.pipeline import PipelineConfig, run_pipeline, should_publish
 
 
 class TestShouldPublish:

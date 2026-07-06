@@ -211,7 +211,7 @@ def open_source(synthetic: bool, camera: int) -> FrameSource | None:
 def main(
     camera: Annotated[int, typer.Option(help="Camera device index (AVFoundation).")] = 0,
     duration: Annotated[float, typer.Option(help="Seconds to run; 0 runs until Ctrl-C.")] = 0.0,
-    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "web-cam-mask",
+    server_name: Annotated[str, typer.Option(help="Syphon server name.")] = "ravioli",
     flip: Annotated[
         bool, typer.Option("--flip/--no-flip", help="Publish frames as vertically flipped.")
     ] = True,

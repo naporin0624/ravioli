@@ -1,4 +1,4 @@
-# web-cam-mask 実装ロードマップ(2026-07-06 改訂)
+# ravioli 実装ロードマップ(2026-07-06 改訂)
 
 CLAUDE.md 更新(core 分離要件、difit review フロー、sonnet5 subagent、commit 承認制)を反映した改訂版。
 
@@ -26,7 +26,7 @@ CLAUDE.md 更新(core 分離要件、difit review フロー、sonnet5 subagent�
   gui = Dear PyGui    └──────────────────────────────────────────┘
 ```
 
-`src/web_cam_mask/core/` 構成案:
+`src/ravioli/core/` 構成案:
 
 - `capture.py` — FrameSource(カメラ / 合成フレーム。PoC1 由来)
 - `detection.py` — SCRFD detector(warmup + CPU rebuild パターン。PoC2 由来)
@@ -53,7 +53,7 @@ CLAUDE.md 更新(core 分離要件、difit review フロー、sonnet5 subagent�
 - 少タスクに分割し、タスクごとに difit で review 依頼
 
 ### Phase 2: CLI renderer
-- `web-cam-mask --web-cam-list` / `web-cam-mask <id>` を core ベースで本実装
+- `ravioli --web-cam-list` / `ravioli <id>` を core ベースで本実装
 - `enroll` / `list` 系サブコマンド(few-shot 登録、複数人物対応)
 - headless で Syphon 出力まで
 
@@ -116,10 +116,10 @@ recognition/enrollment が core から消えたことで、Phase 1(core 抽出)�
 
 ### Phase 1 + 2 完了ステートメント
 
-`src/web_cam_mask/core/`(capture / detection / effects/polytrace / frames / pipeline / sink)+ `src/web_cam_mask/cli.py` を TDD で実装、Task 1〜6(実装 + 実機検証)完了。
+`src/ravioli/core/`(capture / detection / effects/polytrace / frames / pipeline / sink)+ `src/ravioli/cli.py` を TDD で実装、Task 1〜6(実装 + 実機検証)完了。
 
 - `--web-cam-list`: AVFOUNDATION バックエンドで台数列挙(実機で3台確認: `[0]`〜`[2]`)
-- `web-cam-mask <id>`: headless で camera → yolo11n-seg 全員検出 → polytrace(shard mask) → Syphon publish。warm-up 中(最初のマスクが届くまで)は無出力、Ctrl+C(SIGINT)で exit 0
+- `ravioli <id>`: headless で camera → yolo11n-seg 全員検出 → polytrace(shard mask) → Syphon publish。warm-up 中(最初のマスクが届くまで)は無出力、Ctrl+C(SIGINT)で exit 0
 - 全226テスト green、`ruff check` / `pyright` エラーゼロ
 
 ### 実測値(2026-07-06、実機 macOS / AVFOUNDATION、60秒計測)
@@ -173,9 +173,9 @@ frames=1456 fps=59.9 fx=1.6ms seg_hz=22.3
 rotate/jitter は CLI オプションとして未露出(`PolytraceParams` の内部フィールドのみ)のため、`_run_headless` を直接呼ぶスクリプトで `rotate=1.0, jitter=0.5` を指定して検証(gate=True、実人物検出下)。
 
 - **render_fps=60(既定)**: 実行中ずっと人物を検出(tris 30〜236 で変動)、fx 2.7〜8.7ms(60Hz 予算 16.6ms に対し十分な余裕)。周期ログ約150行、全て57.3〜60.7の範囲で安定。`frames=16818 fps=59.9 fx=3.6ms seg_hz=22.8`。
-- **render_fps=30 指定**: 名目ターゲット30に対し実測は不安定(瞬間値14.4〜58.4、生涯平均は`fps=40.0`と30を上回った)。当初は観察のみ記録し深掘り・修正対象外としていたが、後日レビューで根本原因を特定・修正済み: `run_pipeline` の tick 待機が単発の `cond.wait(wait_s)` で、capture(30Hz)/seg(~22Hz)いずれの notify で起きても期限を再チェックせず即 publish していたため、両者を合わせた notify 頻度が render_fps を上回ると notify レートに張り付いていた(render-fps=30 → 実測 ~40fps)。修正は `cond.wait` を「残り時間を再計算しながら期限まで/stop 信号(seg 死亡・capture 停止)まで回し続ける」述語ループに置き換え、render_fps を真の amortized ceiling として保証するようにした(`src/web_cam_mask/core/pipeline.py`)。回帰テスト `test_notify_storm_does_not_break_render_fps_ceiling`(`tests/core/test_pipeline.py`)で notify 嵐下でも publish 数が render_fps 相当の上限を超えないことを検証している。
+- **render_fps=30 指定**: 名目ターゲット30に対し実測は不安定(瞬間値14.4〜58.4、生涯平均は`fps=40.0`と30を上回った)。当初は観察のみ記録し深掘り・修正対象外としていたが、後日レビューで根本原因を特定・修正済み: `run_pipeline` の tick 待機が単発の `cond.wait(wait_s)` で、capture(30Hz)/seg(~22Hz)いずれの notify で起きても期限を再チェックせず即 publish していたため、両者を合わせた notify 頻度が render_fps を上回ると notify レートに張り付いていた(render-fps=30 → 実測 ~40fps)。修正は `cond.wait` を「残り時間を再計算しながら期限まで/stop 信号(seg 死亡・capture 停止)まで回し続ける」述語ループに置き換え、render_fps を真の amortized ceiling として保証するようにした(`src/ravioli/core/pipeline.py`)。回帰テスト `test_notify_storm_does_not_break_render_fps_ceiling`(`tests/core/test_pipeline.py`)で notify 嵐下でも publish 数が render_fps 相当の上限を超えないことを検証している。
 - 定性的結論: render_fps=60 は 30fps カメラ上限・実人物マスク・rotate/jitter 併用でも周期ログが 55 以上で崩れず安定持続する一方、render_fps を下げると(このコードパスでは)必ずしも綺麗に「粗く」ならず、通知駆動の描画がむしろ振れ幅を生む — 60Hz を既定にする設計判断を補強する観察として記録。
 
 ### 60fps 化ゴール判定
 
-**達成**: `web-cam-mask 0` の周期ログ fps が 30fps カメラ上限下で 55 以上安定持続(既定計測: 平均59.9、rotate/jitter 付加・実人物検出下でも平均59.9)。process_frame p50 は Task 3 で 14ms 基準を実測 ~7ms でクリア済み。品質ゲート(pytest/ruff/pyright)は全 green。
+**達成**: `ravioli 0` の周期ログ fps が 30fps カメラ上限下で 55 以上安定持続(既定計測: 平均59.9、rotate/jitter 付加・実人物検出下でも平均59.9)。process_frame p50 は Task 3 で 14ms 基準を実測 ~7ms でクリア済み。品質ゲート(pytest/ruff/pyright)は全 green。

@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from web_cam_mask.core.capture import (
+from ravioli.core.capture import (
     AvfDeviceRecord,
     CameraOpenFailed,
     CameraSource,

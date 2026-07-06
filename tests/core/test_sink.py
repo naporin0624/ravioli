@@ -1,4 +1,4 @@
-from web_cam_mask.core.sink import UnsupportedPlatform, _should_recreate_texture, create_sink
+from ravioli.core.sink import UnsupportedPlatform, _should_recreate_texture, create_sink
 
 
 class FakeMetalTexture:

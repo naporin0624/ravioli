@@ -1,10 +1,10 @@
-"""Public surface of web_cam_mask.core: frame types, capture sources, detection, and sinks.
+"""Public surface of ravioli.core: frame types, capture sources, detection, and sinks.
 
 cli and gui both build on this package and differ only as renderers; recognition
 and pipeline orchestration are added in later tasks.
 """
 
-from web_cam_mask.core.capture import (
+from ravioli.core.capture import (
     CameraOpenFailed,
     CameraOpenResult,
     CameraSource,
@@ -26,12 +26,12 @@ from web_cam_mask.core.capture import (
     read_frame_bgr,
     release_source,
 )
-from web_cam_mask.core.detection import (
+from ravioli.core.detection import (
     PersonSegmenter,
     combine_person_masks,
     dilate_mask,
 )
-from web_cam_mask.core.frames import (
+from ravioli.core.frames import (
     BgrFrame,
     FpsMeter,
     FpsSummary,
@@ -39,14 +39,14 @@ from web_cam_mask.core.frames import (
     bgr_to_rgba,
     synthetic_rgba_frame,
 )
-from web_cam_mask.core.pipeline import (
+from ravioli.core.pipeline import (
     CaptureEnded,
     CaptureFailed,
     PipelineConfig,
     SegmenterLike,
     run_pipeline,
 )
-from web_cam_mask.core.sink import (
+from ravioli.core.sink import (
     FrameSink,
     SinkCreateResult,
     SyphonSink,

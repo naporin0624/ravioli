@@ -8,7 +8,7 @@ from typing import Literal, Protocol, assert_never
 import cv2
 from cv2.typing import MatLike
 
-from web_cam_mask.core.frames import BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
+from ravioli.core.frames import BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
 
 SYNTHETIC_FRAME_INTERVAL_S = 1.0 / 60.0
 
