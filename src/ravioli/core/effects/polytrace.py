@@ -57,6 +57,19 @@ def compute_thresholds(
     return tuple(thresholds)
 
 
+def seed_of(i: int) -> float:
+    s = math.sin(i * 127.1 + 311.7) * 43758.5453
+    return s - math.floor(s)
+
+
+class SeedSource(StrEnum):
+    INDEX = "index"
+    POSITION = "position"
+
+
+DEFAULT_SEED_SOURCE = SeedSource.INDEX
+
+
 def seeds_at(
     centroids: npt.NDArray[np.float32], seed: int = DEFAULT_SEED
 ) -> npt.NDArray[np.float32]:
@@ -75,6 +88,26 @@ def seeds_at(
     q = np.floor(centroids).astype(np.float64)
     s = np.sin(q[:, 0] * 127.1 + q[:, 1] * 311.7 + float(seed) * SEED_OFFSET_SCALE) * 43758.5453
     return (s - np.floor(s)).astype(np.float32)
+
+
+def triangle_seeds(
+    source: SeedSource,
+    centroids: npt.NDArray[np.float32],
+    start_index: int,
+    seed: int,
+) -> npt.NDArray[np.float32]:
+    """seed 導出の分岐。INDEX は main 従来の通し番号列(math.sin 経路のまま —
+    np.sin に置き換えると libm の ULP 差で main とのビット同一性が壊れうる)。"""
+    match source:
+        case SeedSource.INDEX:
+            return np.array(
+                [seed_of(start_index + seed + t) for t in range(len(centroids))],
+                dtype=np.float32,
+            )
+        case SeedSource.POSITION:
+            return seeds_at(centroids, seed)
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def _scale_color(color: ColorBGR, factor: float) -> ColorBGR:
@@ -197,10 +230,13 @@ def triangulate_band(
     band: int,
     inv_w: float,
     inv_h: float,
+    source: SeedSource = DEFAULT_SEED_SOURCE,
     seed: int = DEFAULT_SEED,
-) -> npt.NDArray[np.float32]:
+    seed_base: int = 0,
+) -> tuple[npt.NDArray[np.float32], int]:
     """ポリゴン群を earcut し、[x, y, cx, cy, seed, band] × 頂点の soup を返す。"""
     chunks: list[npt.NDArray[np.float32]] = []
+    total_tri_count = 0
     for poly in polys:
         rings = [poly.outer, *poly.holes]
         verts = np.concatenate(rings)
@@ -211,7 +247,7 @@ def triangulate_band(
         tri = verts[indices].reshape(-1, 3, 2)  # (T, 3, 2) 働き解像度 px
         tri_count = len(tri)
         centroids = tri.mean(axis=1)  # (T, 2)
-        seeds = seeds_at(centroids, seed)
+        seeds = triangle_seeds(source, centroids, seed_base + total_tri_count, seed)
         scale = np.array([inv_w, inv_h], dtype=np.float32)
         chunk = np.empty((tri_count, 3, FLOATS_PER_VERTEX), dtype=np.float32)
         chunk[:, :, 0:2] = tri * scale
@@ -219,24 +255,28 @@ def triangulate_band(
         chunk[:, :, 4] = seeds[:, np.newaxis]
         chunk[:, :, 5] = float(band)
         chunks.append(chunk.reshape(-1, FLOATS_PER_VERTEX))
+        total_tri_count += tri_count
     if not chunks:
-        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
-    return np.concatenate(chunks)
+        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32), total_tri_count
+    return np.concatenate(chunks), total_tri_count
 
 
 def build_soup(
     field: npt.NDArray[np.uint8],
     thresholds: tuple[float, ...],
     tolerance: float,
+    source: SeedSource = DEFAULT_SEED_SOURCE,
     seed: int = DEFAULT_SEED,
 ) -> npt.NDArray[np.float32]:
     height, width = field.shape
     inv_w = 1.0 / width
     inv_h = 1.0 / height
     chunks: list[npt.NDArray[np.float32]] = []
+    seed_base = 0
     for band, threshold in enumerate(thresholds):
         polys = band_polygons(field, threshold, tolerance)
-        soup = triangulate_band(polys, band, inv_w, inv_h, seed)
+        soup, tri_count = triangulate_band(polys, band, inv_w, inv_h, source, seed, seed_base)
+        seed_base += tri_count
         if soup.size > 0:
             chunks.append(soup)
     if not chunks:
@@ -429,6 +469,7 @@ class PolytraceParams:
     jitter: float = 0.0
     smooth: float = DEFAULT_SMOOTH
     effect_fps: float = DEFAULT_EFFECT_FPS
+    seed_source: SeedSource = DEFAULT_SEED_SOURCE
     seed: int = DEFAULT_SEED
     shade: float = DEFAULT_SHADE
 
@@ -485,7 +526,7 @@ def process_frame(
         thresholds = compute_thresholds(
             params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec
         )
-        soup = build_soup(field, thresholds, params.tolerance, params.seed)
+        soup = build_soup(field, thresholds, params.tolerance, params.seed_source, params.seed)
         soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
         if params.effect_fps > 0.0:
             # render loop(pipeline.py)と同じスパイラル防止則: 遅延しても

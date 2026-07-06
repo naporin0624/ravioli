@@ -27,6 +27,7 @@ from ravioli.core.effects.polytrace import (
     DEFAULT_LFO_RATE,
     DEFAULT_MODE,
     DEFAULT_SEED,
+    DEFAULT_SEED_SOURCE,
     DEFAULT_SHADE,
     DEFAULT_SMOOTH,
     DEFAULT_SPREAD,
@@ -34,6 +35,7 @@ from ravioli.core.effects.polytrace import (
     DEFAULT_WORKING_WIDTH,
     Mode,
     PolytraceParams,
+    SeedSource,
 )
 from ravioli.core.frames import Rotation
 from ravioli.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
@@ -135,6 +137,13 @@ def main(
         float,
         typer.Option(min=0.0, help="Shard rebuild rate in Hz (0 = every render tick)."),
     ] = DEFAULT_EFFECT_FPS,
+    seed_source: Annotated[
+        SeedSource,
+        typer.Option(
+            help="Seed derivation: index = legacy (colors reshuffle as triangles change) / "
+            "position = stable colors by location."
+        ),
+    ] = DEFAULT_SEED_SOURCE,
     seed: Annotated[
         int, typer.Option(help="Global pattern seed for shard brightness layout.")
     ] = DEFAULT_SEED,
@@ -202,6 +211,7 @@ def main(
         working_width=working_width,
         smooth=smooth,
         effect_fps=effect_fps,
+        seed_source=seed_source,
         seed=seed,
         shade=shade,
     )
