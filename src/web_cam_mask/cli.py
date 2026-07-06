@@ -2,19 +2,19 @@ from typing import Annotated
 
 import typer
 
-from web_cam_mask import camera
+from web_cam_mask.core.capture import format_webcam_line, list_webcams
 from web_cam_mask.gui import launch_gui
 
 app = typer.Typer(add_completion=False)
 
 
 def _print_webcam_list() -> None:
-    webcams = camera.list_webcams()
+    webcams = list_webcams()
     if not webcams:
         typer.echo("No webcams found.")
         return
     for info in webcams:
-        typer.echo(camera.format_webcam_line(info))
+        typer.echo(format_webcam_line(info))
 
 
 @app.command()

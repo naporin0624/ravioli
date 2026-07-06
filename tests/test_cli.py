@@ -1,8 +1,7 @@
 from typer.testing import CliRunner
 
-from web_cam_mask import camera
-from web_cam_mask.camera import WebcamInfo, format_webcam_line
 from web_cam_mask.cli import app
+from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
 
 runner = CliRunner()
 
@@ -12,7 +11,7 @@ def test_web_cam_list_prints_found_cameras(monkeypatch) -> None:
         WebcamInfo(index=0, backend="AVFOUNDATION"),
         WebcamInfo(index=1, backend="AVFOUNDATION"),
     ]
-    monkeypatch.setattr(camera, "list_webcams", lambda: fake_webcams)
+    monkeypatch.setattr("web_cam_mask.cli.list_webcams", lambda: fake_webcams)
 
     result = runner.invoke(app, ["--web-cam-list"])
 
@@ -22,7 +21,7 @@ def test_web_cam_list_prints_found_cameras(monkeypatch) -> None:
 
 
 def test_web_cam_list_handles_no_cameras(monkeypatch) -> None:
-    monkeypatch.setattr(camera, "list_webcams", lambda: [])
+    monkeypatch.setattr("web_cam_mask.cli.list_webcams", lambda: [])
 
     result = runner.invoke(app, ["--web-cam-list"])
 

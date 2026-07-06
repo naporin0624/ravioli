@@ -51,13 +51,50 @@ def _capture_backend() -> int:
     return cv2.CAP_AVFOUNDATION if sys.platform == "darwin" else cv2.CAP_ANY
 
 
-def open_camera(index: int) -> CameraOpenResult:
+def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResult:
     backend = _capture_backend()
     capture = cv2.VideoCapture(index, backend)
     if not capture.isOpened():
         capture.release()
         return CameraOpenFailed(index=index)
+    if fps_request is not None:
+        # Best-effort: if the camera doesn't support the requested fps, it
+        # silently keeps its default rate.
+        capture.set(cv2.CAP_PROP_FPS, fps_request)
     return CameraSource(capture=capture)
+
+
+MAX_PROBE_INDEX = 10
+
+
+@dataclass(frozen=True)
+class WebcamInfo:
+    index: int
+    backend: str
+
+
+def _probe_index(index: int, backend: int) -> WebcamInfo | None:
+    capture = cv2.VideoCapture(index, backend)
+    try:
+        if not capture.isOpened():
+            return None
+        return WebcamInfo(index=index, backend=capture.getBackendName())
+    finally:
+        capture.release()
+
+
+def list_webcams(max_index: int = MAX_PROBE_INDEX) -> list[WebcamInfo]:
+    backend = _capture_backend()
+    found: list[WebcamInfo] = []
+    for index in range(max_index):
+        info = _probe_index(index, backend)
+        if info is not None:
+            found.append(info)
+    return found
+
+
+def format_webcam_line(info: WebcamInfo) -> str:
+    return f"[{info.index}] backend={info.backend}"
 
 
 @dataclass(frozen=True)

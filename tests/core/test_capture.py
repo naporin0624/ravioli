@@ -1,4 +1,6 @@
+import cv2
 import numpy as np
+import pytest
 
 from web_cam_mask.core.capture import (
     CameraOpenFailed,
@@ -7,6 +9,9 @@ from web_cam_mask.core.capture import (
     FrameReady,
     ReadFailed,
     SyntheticSource,
+    WebcamInfo,
+    format_webcam_line,
+    open_camera,
     read_frame,
     release_source,
 )
@@ -94,3 +99,45 @@ class TestOpenCamera:
     def test_camera_open_failed_is_distinct_from_camera_source(self) -> None:
         failed = CameraOpenFailed(index=7)
         assert failed.index == 7
+
+
+class TestWebcamListing:
+    def test_format_webcam_line(self) -> None:
+        info = WebcamInfo(index=1, backend="AVFOUNDATION")
+        assert format_webcam_line(info) == "[1] backend=AVFOUNDATION"
+
+
+class FakeVideoCapture:
+    """A fake conforming to the slice of cv2.VideoCapture open_camera relies on."""
+
+    def __init__(self) -> None:
+        self.set_calls: list[tuple[int, float]] = []
+
+    def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture
+        return True
+
+    def set(self, prop: int, value: float) -> bool:
+        self.set_calls.append((prop, value))
+        return True
+
+    def release(self) -> None:
+        pass
+
+
+class TestOpenCameraFpsRequest:
+    def test_fps_request_is_forwarded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = FakeVideoCapture()
+        monkeypatch.setattr(cv2, "VideoCapture", lambda index, backend: fake)
+
+        result = open_camera(0, fps_request=60.0)
+
+        assert isinstance(result, CameraSource)
+        assert (cv2.CAP_PROP_FPS, 60.0) in fake.set_calls
+
+    def test_no_request_sets_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = FakeVideoCapture()
+        monkeypatch.setattr(cv2, "VideoCapture", lambda index, backend: fake)
+
+        open_camera(0)
+
+        assert fake.set_calls == []
