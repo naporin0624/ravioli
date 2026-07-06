@@ -21,6 +21,16 @@ class TestCombinePersonMasks:
         masks = np.zeros((0, 4, 4), dtype=np.float32)
         assert int(combine_person_masks(masks, out_size=(4, 4)).sum()) == 0
 
+    def test_thin_structure_survives_downsample(self) -> None:
+        # 2px 幅の縦線を nearest-neighbor のサンプリング格子から外れた列(3-4)に置く。
+        # out_size=(8, 8) への 64->8 (x8) 縮小で INTER_NEAREST は列 0, 8, 16, ... を
+        # サンプリングするため列 3-4 の線を一切拾わず消える。「隠しすぎる」方向に倒すには
+        # 縮小後セルの部分的被覆でもマスクする必要がある。
+        masks = np.zeros((1, 64, 64), dtype=np.float32)
+        masks[0, :, 3:5] = 1.0
+        out = combine_person_masks(masks, out_size=(8, 8))
+        assert int(out[:, 0].sum()) > 0
+
 
 class TestDilateMask:
     def test_zero_radius_is_passthrough(self) -> None:

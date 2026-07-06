@@ -21,8 +21,14 @@ def combine_person_masks(
     if masks.shape[0] == 0:
         return np.zeros((height, width), dtype=np.uint8)
     union = (masks.max(axis=0) >= MASK_BINARY_THRESHOLD).astype(np.uint8) * 255
-    resized = cv2.resize(union, (width, height), interpolation=cv2.INTER_NEAREST)
-    return resized.astype(np.uint8)
+    # INTER_AREA averages every full-res pixel that falls in each working cell, so a
+    # limb thinner than one working px still leaves a nonzero average there (INTER_NEAREST
+    # would sample a single point per cell and could skip it entirely). Thresholding
+    # any partial coverage back up to 255 masks the whole cell — "hide too much" is the
+    # safe direction for privacy, never "hide too little".
+    resized = cv2.resize(union, (width, height), interpolation=cv2.INTER_AREA)
+    binarized = (resized > 0).astype(np.uint8) * 255
+    return binarized
 
 
 def dilate_mask(mask: npt.NDArray[np.uint8], radius_px: int) -> npt.NDArray[np.uint8]:
