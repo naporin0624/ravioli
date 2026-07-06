@@ -429,6 +429,11 @@ def _run_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def live_should_continue(elapsed_sec: float, duration_sec: float) -> bool:
+    """duration_sec<=0 は無期限実行、正の値は経過時間による打ち切りを意味する。"""
+    return duration_sec <= 0.0 or elapsed_sec < duration_sec
+
+
 def _run_live(args: argparse.Namespace) -> int:
     from web_cam_mask.core import CameraOpenFailed, CameraSource, open_camera, release_source
 
@@ -498,46 +503,50 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
     frame_index = 0
     aborted_due_to_failures = False
 
-    while time.monotonic() - started < args.duration:
-        frame_read = read_frame(source, frame_index=frame_index)
-        frame_index += 1
-        match frame_read:
-            case ReadFailed():
-                failures += 1
-                if failures >= MAX_CONSECUTIVE_READ_FAILURES:
-                    print("too many consecutive read failures", file=sys.stderr)
-                    aborted_due_to_failures = True
+    try:
+        while live_should_continue(time.monotonic() - started, args.duration):
+            frame_read = read_frame(source, frame_index=frame_index)
+            frame_index += 1
+            match frame_read:
+                case ReadFailed():
+                    failures += 1
+                    if failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                        print("too many consecutive read failures", file=sys.stderr)
+                        aborted_due_to_failures = True
+                        break
+                    continue
+                case EndOfStream():
                     break
-                continue
-            case EndOfStream():
-                break
-            case FrameReady(frame=frame_rgba):
-                failures = 0
-            case _ as unreachable:
-                assert_never(unreachable)
+                case FrameReady(frame=frame_rgba):
+                    failures = 0
+                case _ as unreachable:
+                    assert_never(unreachable)
 
-        # read_frame already hands back RGBA (core converts on capture); the
-        # polytrace pipeline works in BGR, so convert back before processing.
-        frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
-        now = time.monotonic() - started
-        mask: npt.NDArray[np.uint8] | None = None
-        if segmenter is not None:
+            # read_frame already hands back RGBA (core converts on capture); the
+            # polytrace pipeline works in BGR, so convert back before processing.
+            frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
+            now = time.monotonic() - started
+            mask: npt.NDArray[np.uint8] | None = None
+            if segmenter is not None:
+                t0 = time.perf_counter()
+                frame_h, frame_w = frame_bgr.shape[:2]
+                mask = segmenter.person_mask(
+                    frame_bgr, working_size(frame_w, frame_h, params.working_width)
+                )
+                seg_ms_total += (time.perf_counter() - t0) * 1000.0
+
             t0 = time.perf_counter()
-            frame_h, frame_w = frame_bgr.shape[:2]
-            mask = segmenter.person_mask(
-                frame_bgr, working_size(frame_w, frame_h, params.working_width)
-            )
-            seg_ms_total += (time.perf_counter() - t0) * 1000.0
+            out = process_frame(frame_bgr, params, mask, time_sec=now)
+            fx_ms_total += (time.perf_counter() - t0) * 1000.0
 
-        t0 = time.perf_counter()
-        out = process_frame(frame_bgr, params, mask, time_sec=now)
-        fx_ms_total += (time.perf_counter() - t0) * 1000.0
-
-        sink.publish(bgr_to_rgba(out))
-        frames += 1
-        interval_fps = meter.tick(time.monotonic())
-        if interval_fps is not None:
-            print(f"fps: {interval_fps:.1f}")
+            sink.publish(bgr_to_rgba(out))
+            frames += 1
+            interval_fps = meter.tick(time.monotonic())
+            if interval_fps is not None:
+                print(f"fps: {interval_fps:.1f}")
+    except KeyboardInterrupt:
+        # Ctrl+C は無期限ライブモードの正常な終了操作であり、クラッシュ扱いにしない。
+        print("interrupted, shutting down")
 
     summary = meter.summary()
     if frames > 0:
@@ -572,7 +581,12 @@ def _build_parser() -> argparse.ArgumentParser:
     live = sub.add_parser("live", help="カメラ → polytrace → Syphon 出力")
     live.add_argument("--camera", type=int, default=0)
     live.add_argument("--mode", choices=[m.value for m in Mode], default=DEFAULT_MODE.value)
-    live.add_argument("--duration", type=float, default=30.0)
+    live.add_argument(
+        "--duration",
+        type=float,
+        default=0.0,
+        help="実行秒数。0 以下で無期限(Ctrl+C で終了)",
+    )
     live.add_argument("--explode", type=float, default=0.0)
     live.add_argument("--rotate", type=float, default=0.0)
     live.add_argument("--jitter", type=float, default=0.0)

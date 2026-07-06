@@ -15,6 +15,7 @@ from poc5_polytrace import (
     compute_thresholds,
     fill_color,
     gate_field,
+    live_should_continue,
     process_frame,
     render_soup,
     seed_of,
@@ -337,3 +338,21 @@ class TestProcessFrame:
         assert out.shape == frame.shape
         # 暗部(バンドしきい値未満)はシャードが無く黒
         assert int(out[5, 5].sum()) == 0
+
+
+class TestLiveShouldContinue:
+    def test_zero_duration_is_infinite(self) -> None:
+        assert live_should_continue(elapsed_sec=0.0, duration_sec=0.0) is True
+        assert live_should_continue(elapsed_sec=1_000_000.0, duration_sec=0.0) is True
+
+    def test_negative_duration_is_infinite(self) -> None:
+        assert live_should_continue(elapsed_sec=0.0, duration_sec=-1.0) is True
+        assert live_should_continue(elapsed_sec=1_000_000.0, duration_sec=-5.0) is True
+
+    def test_timed_run_continues_below_limit(self) -> None:
+        assert live_should_continue(elapsed_sec=0.0, duration_sec=30.0) is True
+        assert live_should_continue(elapsed_sec=29.999, duration_sec=30.0) is True
+
+    def test_timed_run_stops_at_or_above_limit(self) -> None:
+        assert live_should_continue(elapsed_sec=30.0, duration_sec=30.0) is False
+        assert live_should_continue(elapsed_sec=31.0, duration_sec=30.0) is False
