@@ -4,6 +4,9 @@ pocs/poc3_people.json
 # Pexels stock photos for local verification
 assets/pexels/
 
+# PoC 4 variant-comparison previews (generated, stakeholder-review only)
+assets/previews/
+
 # Python
 __pycache__/
 *.py[cod]
