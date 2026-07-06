@@ -10,6 +10,7 @@
 
 ## project rules
 
+- t-wada の TDD で実装すること
 - PoC を作って細かく検証して進めること
 - 実装が終わったら lint, test 実行すること
 - husky で lint, test を担保すること
