@@ -1,0 +1,2 @@
+export PATH="$HOME/.local/share/mise/shims:$PATH"
+uv run ruff check . && uv run ruff format --check . && uv run pyright
