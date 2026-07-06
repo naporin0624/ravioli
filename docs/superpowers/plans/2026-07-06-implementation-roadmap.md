@@ -41,11 +41,11 @@ CLAUDE.md 更新(core 分離要件、difit review フロー、sonnet5 subagent�
 
 ## フェーズ計画
 
-### Phase 0: PoC 4 — wired-track + マスク描画
-- fx-demo(napolab/fx-demo, WebGPU の fluid/trace/glitch)の trace 実装を gh で読解し、視覚仕様を把握
-- 検出済み顔ボックス/ランドマークに対するマスク描画 + trace 風エフェクトを numpy/OpenCV(必要なら moderngl)で試作
-- 検証素材が要る場合は pexels CLI(`assets/pexels/` に集約、gitignore)
-- 出口: エフェクトの見た目パターンを AskUserQuestion で提示 → 採用パターン決定
+### Phase 0: PoC 4 — wired-track + マスク描画 ✅ 完了(2026-07-06)
+- fx-demo 調査結果: trace はシェーダーではなく CPU ベクター描画(セグメンテーション輪郭 + スナップショット残像リングバッファ + plexus ワイヤー + HUD)。OpenCV に直接移植可能。パラメータ一式取得済み(残像: 3フレームごと/max10、線 #f2f2f2、HUD #1a34ff、センサーフィル #0a0a0a、グレード dim0.6+scanline+grain)
+- PoC 4 実装済み(pocs/poc4_wired_mask.py、3バリアント、99テスト)。エフェクト描画コスト: 最重量の B でも 1.1ms/顔 — ボトルネックは検出のみという構図を再確認
+- **採用決定: バリアント B「wired-plexus」**(不透明フィル + 縮小 Canny 由来の抽象輪郭 + plexus ワイヤー + 残像)。A/C も実装済みなので core 移植時に variant として残すかは Phase 1 で判断
+- 教訓: 生の Canny 輪郭は「認識可能な鉛筆画」になり identity が漏れる → 48px までダウンスケールしてから輪郭抽出。ピクセレートは絶対px数でなくブロック数基準で解像度非依存に
 
 ### Phase 1: core 抽出
 - PoC 1〜3 の検証済みコードを TDD で core パッケージへ移植(PoC はそのまま残す)
