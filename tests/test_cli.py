@@ -2,6 +2,7 @@ from typer.testing import CliRunner
 
 from web_cam_mask.cli import app
 from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
+from web_cam_mask.core.pipeline import PipelineConfig
 
 runner = CliRunner()
 
@@ -29,15 +30,45 @@ def test_web_cam_list_handles_no_cameras(monkeypatch) -> None:
     assert "No webcams found." in result.output
 
 
-def test_camera_id_prints_gui_placeholder() -> None:
-    result = runner.invoke(app, ["3"])
-
-    assert result.exit_code == 0
-    assert "GUI not implemented yet" in result.output
-    assert "camera_id=3" in result.output
-
-
 def test_format_webcam_line() -> None:
     info = WebcamInfo(index=2, backend="AVFOUNDATION")
 
     assert format_webcam_line(info) == "[2] backend=AVFOUNDATION"
+
+
+def test_run_invokes_pipeline_with_config(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        captured["camera_fps"] = camera_fps
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["2", "--mode", "fill", "--no-gate", "--camera-fps", "30"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.camera_index == 2
+    assert config.params.mode.value == "fill"
+    assert config.gate_to_persons is False
+    assert captured["camera_fps"] == 30.0
+
+
+def test_run_defaults(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        captured["camera_fps"] = camera_fps
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, [])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.camera_index == 0
+    assert config.gate_to_persons is True
+    assert config.server_name == "web-cam-mask"
+    assert captured["camera_fps"] == 60.0  # 60fps ストレッチの既定リクエスト
