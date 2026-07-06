@@ -36,7 +36,8 @@ build-backend = "uv_build"
 
 [tool.pyright]
 pythonVersion = "3.12"
-include = ["src", "tests"]
+include = ["src", "tests", "pocs"]
+extraPaths = ["pocs"]
 typeCheckingMode = "standard"
 venvPath = "."
 venv = ".venv"
