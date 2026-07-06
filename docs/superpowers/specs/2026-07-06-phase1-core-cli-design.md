@@ -34,7 +34,7 @@ cli ──▶ core
 
 ### マスク鮮度の扱い(privacy-first)
 
-- マスクは最大 40〜80ms 古くなる。**dilate(膨張)で安全マージン**を取り、「隠し漏れ」方向のズレを吸収する。dilate 半径は働き解像度ピクセル単位、既定 **2px**(ww120 で実フレーム換算 ~21px @1280 幅)。楕円カーネル。
+- マスクは最大 40〜80ms 古くなる。**dilate(膨張)で安全マージン**を取り、「隠し漏れ」方向のズレを吸収する。dilate 半径は働き解像度ピクセル単位、既定 **0px**(2026-07-06 ステークホルダー決定、PoC5 のタイトな輪郭を優先。安全マージンが要る場合は `--dilate` で正の値を指定)。楕円カーネル。
 - **初回マスクが届くまで publish しない**(起動直後に素顔が 1 フレームも流れない)。gate 無効時は即 publish。
 - seg スレッド停止(例外死)を render loop が検知したら、古いマスクで流し続けず**終了する**(exit 1)。マスクアプリとして「検出が死んだまま流し続ける」は事故。
 
@@ -66,7 +66,7 @@ class PipelineConfig:
     server_name: str          # 既定 "web-cam-mask"
     params: PolytraceParams
     gate_to_persons: bool     # gate の所有はここ
-    mask_dilate_px: int       # 働き解像度 px、既定 2
+    mask_dilate_px: int       # 働き解像度 px、既定 0(2026-07-06 ステークホルダー決定、--dilate で任意)
     # duration は持たない — 常に無期限、Ctrl+C(KeyboardInterrupt)で正常終了
 
 class SegmenterLike(Protocol):
@@ -93,7 +93,7 @@ typer のまま:
 
 - `web-cam-mask --web-cam-list` — 既存挙動(core.capture 参照に変更)
 - `web-cam-mask [CAMERA_ID]` — headless パイプライン起動(bare は camera 0)。GUI 起動は本フェーズで外す(gui.py スタブは残置、Phase GUI で復帰)
-- オプション: `--mode fill|wire|video`(既定 video)/ `--bands` / `--spread` / `--tolerance` / `--working-width` / `--gate/--no-gate`(既定 gate)/ `--dilate`(働き px、既定 2)/ `--server-name`(既定 "web-cam-mask")/ `--camera-fps`(カメラへの fps リクエスト、既定 60、ベストエフォート)。**duration オプションは無し**(常に Ctrl+C 終了)
+- オプション: `--mode fill|wire|video`(既定 video)/ `--bands` / `--spread` / `--tolerance` / `--working-width` / `--gate/--no-gate`(既定 gate)/ `--dilate`(働き px、既定 0、2026-07-06 ステークホルダー決定、--dilate で任意)/ `--server-name`(既定 "web-cam-mask")/ `--camera-fps`(カメラへの fps リクエスト、既定 60、ベストエフォート)。**duration オプションは無し**(常に Ctrl+C 終了)
 - 実物構築 → `run_pipeline` 呼び出し → exit code 透過
 
 ### 依存
