@@ -84,6 +84,18 @@ class TestSeedsAt:
         b = np.array([[11.5, 20.5]], dtype=np.float32)
         assert float(seeds_at(a)[0]) != float(seeds_at(b)[0])
 
+    def test_zero_seed_matches_base_formula(self) -> None:
+        c = np.array([[12.9, 34.2]], dtype=np.float32)
+        np.testing.assert_array_equal(seeds_at(c), seeds_at(c, seed=0))
+
+    def test_seed_changes_pattern(self) -> None:
+        c = np.array([[12.9, 34.2]], dtype=np.float32)
+        assert float(seeds_at(c, seed=1)[0]) != float(seeds_at(c, seed=0)[0])
+
+    def test_same_seed_reproduces(self) -> None:
+        c = np.array([[3.3, 8.8]], dtype=np.float32)
+        np.testing.assert_array_equal(seeds_at(c, seed=42), seeds_at(c, seed=42))
+
 
 class TestColors:
     def test_palette_has_eight_colors(self) -> None:
@@ -103,6 +115,24 @@ class TestColors:
     def test_video_color_scales_sample(self) -> None:
         assert video_color((100, 200, 50), seed=1.0) == (100, 200, 50)
         assert video_color((100, 200, 50), seed=0.0) == (70, 140, 35)
+
+    def test_shade_zero_makes_fill_uniform(self) -> None:
+        assert fill_color(0, 0.1, shade=0.0) == fill_color(0, 0.9, shade=0.0)
+        assert fill_color(0, 0.5, shade=0.0) == PALETTE_BGR[0]
+
+    def test_shade_one_matches_legacy_fill(self) -> None:
+        b, g, r = PALETTE_BGR[0]
+        expected = (int(b * 0.875), int(g * 0.875), int(r * 0.875))
+        assert fill_color(0, 0.5, shade=1.0) == expected
+
+    def test_shade_zero_makes_video_uniform(self) -> None:
+        assert video_color((100, 150, 200), 0.1, shade=0.0) == (100, 150, 200)
+
+    def test_half_shade_narrows_video_span(self) -> None:
+        dark = video_color((100, 100, 100), 0.0, shade=0.5)
+        light = video_color((100, 100, 100), 1.0, shade=0.5)
+        assert dark == (85, 85, 85)  # 1 - 0.3*0.5*(1-0) = 0.85
+        assert light == (100, 100, 100)
 
 
 class TestQuantizeSeed:

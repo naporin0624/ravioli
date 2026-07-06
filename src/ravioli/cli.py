@@ -26,6 +26,8 @@ from ravioli.core.effects.polytrace import (
     DEFAULT_LFO_DEPTH,
     DEFAULT_LFO_RATE,
     DEFAULT_MODE,
+    DEFAULT_SEED,
+    DEFAULT_SHADE,
     DEFAULT_SMOOTH,
     DEFAULT_SPREAD,
     DEFAULT_TOLERANCE,
@@ -133,6 +135,13 @@ def main(
         float,
         typer.Option(min=0.0, help="Shard rebuild rate in Hz (0 = every render tick)."),
     ] = DEFAULT_EFFECT_FPS,
+    seed: Annotated[
+        int, typer.Option(help="Global pattern seed for shard brightness layout.")
+    ] = DEFAULT_SEED,
+    shade: Annotated[
+        float,
+        typer.Option(min=0.0, max=1.0, help="Per-shard brightness variation (0 = uniform)."),
+    ] = DEFAULT_SHADE,
     gate: Annotated[
         bool, typer.Option("--gate/--no-gate", help="Mask detected persons only / whole frame.")
     ] = True,
@@ -193,6 +202,8 @@ def main(
         working_width=working_width,
         smooth=smooth,
         effect_fps=effect_fps,
+        seed=seed,
+        shade=shade,
     )
     config = PipelineConfig(
         camera_index=resolved_camera_index,

@@ -37,10 +37,12 @@ PALETTE_BGR: tuple[ColorBGR, ...] = (
     (217, 242, 255),
 )
 
-FILL_BRIGHTNESS_BASE = 0.75
 FILL_BRIGHTNESS_SPAN = 0.25
-VIDEO_BRIGHTNESS_BASE = 0.7
 VIDEO_BRIGHTNESS_SPAN = 0.3
+
+DEFAULT_SEED = 0
+DEFAULT_SHADE = 1.0
+SEED_OFFSET_SCALE = 74.7  # 既存係数 127.1/311.7 と周期が偶然重ならない無理数風の値
 
 
 def compute_thresholds(
@@ -55,7 +57,9 @@ def compute_thresholds(
     return tuple(thresholds)
 
 
-def seeds_at(centroids: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+def seeds_at(
+    centroids: npt.NDArray[np.float32], seed: int = DEFAULT_SEED
+) -> npt.NDArray[np.float32]:
     """(T, 2) の重心(working px)から位置ハッシュ seed (T,) を返す。
 
     1 working px に floor 量子化してからハッシュするため、輪郭の煮え立ちによる
@@ -65,9 +69,11 @@ def seeds_at(centroids: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
     float64 に昇格してから sin を取る — float32 のまま掛けると引数が
     数千のオーダーになり、43758.5453 倍の増幅で math.sin(float64) 基準の
     期待値と大きくずれる(1e-3 rad の誤差が sin 後に約 40 まで拡大する)。
+    seed はハッシュ位相へのグローバルオフセット。同じ seed なら常に同じ
+    パターンを再現する。
     """
     q = np.floor(centroids).astype(np.float64)
-    s = np.sin(q[:, 0] * 127.1 + q[:, 1] * 311.7) * 43758.5453
+    s = np.sin(q[:, 0] * 127.1 + q[:, 1] * 311.7 + float(seed) * SEED_OFFSET_SCALE) * 43758.5453
     return (s - np.floor(s)).astype(np.float32)
 
 
@@ -76,13 +82,13 @@ def _scale_color(color: ColorBGR, factor: float) -> ColorBGR:
     return (int(b * factor), int(g * factor), int(r * factor))
 
 
-def fill_color(band: int, seed: float) -> ColorBGR:
+def fill_color(band: int, seed: float, shade: float = DEFAULT_SHADE) -> ColorBGR:
     base = PALETTE_BGR[band % len(PALETTE_BGR)]
-    return _scale_color(base, FILL_BRIGHTNESS_BASE + FILL_BRIGHTNESS_SPAN * seed)
+    return _scale_color(base, 1.0 - FILL_BRIGHTNESS_SPAN * shade * (1.0 - seed))
 
 
-def video_color(sample_bgr: ColorBGR, seed: float) -> ColorBGR:
-    return _scale_color(sample_bgr, VIDEO_BRIGHTNESS_BASE + VIDEO_BRIGHTNESS_SPAN * seed)
+def video_color(sample_bgr: ColorBGR, seed: float, shade: float = DEFAULT_SHADE) -> ColorBGR:
+    return _scale_color(sample_bgr, 1.0 - VIDEO_BRIGHTNESS_SPAN * shade * (1.0 - seed))
 
 
 FILL_QUANTIZE_LEVELS = 16
@@ -101,8 +107,8 @@ def quantize_seed(seed: float) -> float:
     return (level + 0.5) / FILL_QUANTIZE_LEVELS
 
 
-def fill_color_quantized(band: int, seed: float) -> ColorBGR:
-    return fill_color(band, quantize_seed(seed))
+def fill_color_quantized(band: int, seed: float, shade: float = DEFAULT_SHADE) -> ColorBGR:
+    return fill_color(band, quantize_seed(seed), shade)
 
 
 def to_luminance(bgr: MatLike) -> npt.NDArray[np.uint8]:
@@ -191,6 +197,7 @@ def triangulate_band(
     band: int,
     inv_w: float,
     inv_h: float,
+    seed: int = DEFAULT_SEED,
 ) -> npt.NDArray[np.float32]:
     """ポリゴン群を earcut し、[x, y, cx, cy, seed, band] × 頂点の soup を返す。"""
     chunks: list[npt.NDArray[np.float32]] = []
@@ -204,7 +211,7 @@ def triangulate_band(
         tri = verts[indices].reshape(-1, 3, 2)  # (T, 3, 2) 働き解像度 px
         tri_count = len(tri)
         centroids = tri.mean(axis=1)  # (T, 2)
-        seeds = seeds_at(centroids)
+        seeds = seeds_at(centroids, seed)
         scale = np.array([inv_w, inv_h], dtype=np.float32)
         chunk = np.empty((tri_count, 3, FLOATS_PER_VERTEX), dtype=np.float32)
         chunk[:, :, 0:2] = tri * scale
@@ -218,7 +225,10 @@ def triangulate_band(
 
 
 def build_soup(
-    field: npt.NDArray[np.uint8], thresholds: tuple[float, ...], tolerance: float
+    field: npt.NDArray[np.uint8],
+    thresholds: tuple[float, ...],
+    tolerance: float,
+    seed: int = DEFAULT_SEED,
 ) -> npt.NDArray[np.float32]:
     height, width = field.shape
     inv_w = 1.0 / width
@@ -226,7 +236,7 @@ def build_soup(
     chunks: list[npt.NDArray[np.float32]] = []
     for band, threshold in enumerate(thresholds):
         polys = band_polygons(field, threshold, tolerance)
-        soup = triangulate_band(polys, band, inv_w, inv_h)
+        soup = triangulate_band(polys, band, inv_w, inv_h, seed)
         if soup.size > 0:
             chunks.append(soup)
     if not chunks:
@@ -270,15 +280,20 @@ WIRE_THICKNESS_PX = 1
 
 
 def _triangle_color(
-    mode: Mode, band: int, seed: float, centroid_px: tuple[int, int], source_bgr: MatLike
+    mode: Mode,
+    band: int,
+    seed: float,
+    centroid_px: tuple[int, int],
+    source_bgr: MatLike,
+    shade: float = DEFAULT_SHADE,
 ) -> ColorBGR:
     match mode:
         case Mode.FILL | Mode.WIRE:
-            return fill_color(band, seed)
+            return fill_color(band, seed, shade)
         case Mode.VIDEO:
             cx, cy = centroid_px
             b, g, r = source_bgr[cy, cx]
-            return video_color((int(b), int(g), int(r)), seed)
+            return video_color((int(b), int(g), int(r)), seed, shade)
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -296,6 +311,7 @@ def _render_soup_grouped(
     tris: npt.NDArray[np.float32],
     points: npt.NDArray[np.int32],
     draw_group: Callable[[MatLike, list[npt.NDArray[np.int32]], ColorBGR], None],
+    shade: float = DEFAULT_SHADE,
 ) -> None:
     """fill/wire 用: band × 量子化 seed でグループ化し、同色の三角形をまとめて 1 回で描く。
 
@@ -310,7 +326,7 @@ def _render_soup_grouped(
         level_seed = quantize_seed(float(seeds[t]))
         groups.setdefault((band, level_seed), []).append(points[t])
     for (band, level_seed), polys in groups.items():
-        color = fill_color_quantized(band, level_seed)
+        color = fill_color_quantized(band, level_seed, shade)
         draw_group(canvas, polys, color)
 
 
@@ -322,6 +338,7 @@ def _render_soup_video(
     source_bgr: MatLike,
     height: int,
     width: int,
+    shade: float = DEFAULT_SHADE,
 ) -> None:
     """video 用: 重心の実ピクセル色を使うため band/seed では同色にならず per-triangle のまま。"""
     centroids = np.clip(
@@ -333,7 +350,7 @@ def _render_soup_video(
         band = int(tris[t, 0, 5])
         seed = float(tris[t, 0, 4])
         centroid_px = (int(centroids[t, 0]), int(centroids[t, 1]))
-        color = _triangle_color(Mode.VIDEO, band, seed, centroid_px, source_bgr)
+        color = _triangle_color(Mode.VIDEO, band, seed, centroid_px, source_bgr, shade)
         cv2.fillPoly(canvas, [points[t]], color, cv2.LINE_AA)
 
 
@@ -342,6 +359,7 @@ def render_soup(
     soup: npt.NDArray[np.float32],
     mode: Mode,
     source_bgr: MatLike,
+    shade: float = DEFAULT_SHADE,
 ) -> None:
     if soup.size == 0:
         return
@@ -351,11 +369,11 @@ def render_soup(
     points = (tris[:, :, 0:2] * scale).astype(np.int32)  # (T, 3, 2) 出力解像度 px
     match mode:
         case Mode.WIRE:
-            _render_soup_grouped(canvas, tris, points, _wire_group)
+            _render_soup_grouped(canvas, tris, points, _wire_group, shade)
         case Mode.FILL:
-            _render_soup_grouped(canvas, tris, points, _fill_group)
+            _render_soup_grouped(canvas, tris, points, _fill_group, shade)
         case Mode.VIDEO:
-            _render_soup_video(canvas, tris, points, scale, source_bgr, height, width)
+            _render_soup_video(canvas, tris, points, scale, source_bgr, height, width, shade)
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -411,6 +429,8 @@ class PolytraceParams:
     jitter: float = 0.0
     smooth: float = DEFAULT_SMOOTH
     effect_fps: float = DEFAULT_EFFECT_FPS
+    seed: int = DEFAULT_SEED
+    shade: float = DEFAULT_SHADE
 
 
 @dataclass(frozen=True)
@@ -465,7 +485,7 @@ def process_frame(
         thresholds = compute_thresholds(
             params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec
         )
-        soup = build_soup(field, thresholds, params.tolerance)
+        soup = build_soup(field, thresholds, params.tolerance, params.seed)
         soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
         if params.effect_fps > 0.0:
             # render loop(pipeline.py)と同じスパイラル防止則: 遅延しても
@@ -488,7 +508,7 @@ def process_frame(
             person_mask_work, (frame_w, frame_h), interpolation=cv2.INTER_NEAREST
         )
         cv2.copyTo(_fill_canvas(frame_h, frame_w), mask_full, canvas)
-    render_soup(canvas, soup, params.mode, frame_bgr)
+    render_soup(canvas, soup, params.mode, frame_bgr, params.shade)
     new_state = PolytraceState(
         smoothed_field=smoothed_acc,
         held_soup=soup,
