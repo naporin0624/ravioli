@@ -21,7 +21,7 @@ from ravioli.core.effects.polytrace import (
     process_frame,
     quantize_seed,
     render_soup,
-    seed_of,
+    seeds_at,
     smooth_field,
     to_luminance,
     triangulate_band,
@@ -58,16 +58,31 @@ class TestComputeThresholds:
         assert a == b
 
 
-class TestSeedOf:
+class TestSeedsAt:
     def test_deterministic(self) -> None:
-        assert seed_of(42) == seed_of(42)
+        c = np.array([[5.3, 7.8]], dtype=np.float32)
+        np.testing.assert_array_equal(seeds_at(c), seeds_at(c.copy()))
 
     def test_in_unit_range(self) -> None:
-        assert all(0.0 <= seed_of(i) < 1.0 for i in range(1000))
+        rng = np.random.default_rng(7)
+        c = (rng.random((500, 2)) * 200.0).astype(np.float32)
+        s = seeds_at(c)
+        assert bool(np.all(s >= 0.0)) and bool(np.all(s < 1.0))
 
-    def test_matches_demo_formula(self) -> None:
-        s = math.sin(7 * 127.1 + 311.7) * 43758.5453
-        assert seed_of(7) == pytest.approx(s - math.floor(s))
+    def test_matches_hash_formula(self) -> None:
+        c = np.array([[12.9, 34.2]], dtype=np.float32)
+        raw = math.sin(12.0 * 127.1 + 34.0 * 311.7) * 43758.5453
+        assert float(seeds_at(c)[0]) == pytest.approx(raw - math.floor(raw))
+
+    def test_same_cell_perturbation_keeps_seed(self) -> None:
+        a = np.array([[10.1, 20.1]], dtype=np.float32)
+        b = np.array([[10.9, 20.9]], dtype=np.float32)
+        np.testing.assert_array_equal(seeds_at(a), seeds_at(b))
+
+    def test_different_cells_differ(self) -> None:
+        a = np.array([[10.5, 20.5]], dtype=np.float32)
+        b = np.array([[11.5, 20.5]], dtype=np.float32)
+        assert float(seeds_at(a)[0]) != float(seeds_at(b)[0])
 
 
 class TestColors:
@@ -189,14 +204,11 @@ def _square_poly(size: float = 10.0) -> PolygonWithHoles:
 
 class TestTriangulateBand:
     def test_square_yields_two_triangles(self) -> None:
-        soup, tri_count = triangulate_band(
-            [_square_poly()], band=2, inv_w=0.1, inv_h=0.1, seed_base=0
-        )
-        assert tri_count == 2
+        soup = triangulate_band([_square_poly()], band=2, inv_w=0.1, inv_h=0.1)
         assert soup.shape == (6, FLOATS_PER_VERTEX)
 
     def test_vertex_layout_and_normalization(self) -> None:
-        soup, _ = triangulate_band([_square_poly(10.0)], band=3, inv_w=0.1, inv_h=0.1, seed_base=0)
+        soup = triangulate_band([_square_poly(10.0)], band=3, inv_w=0.1, inv_h=0.1)
         # x, y は inv_w/inv_h で正規化済み
         assert soup[:, 0].max() == pytest.approx(1.0)
         assert soup[:, 1].max() == pytest.approx(1.0)
@@ -212,7 +224,8 @@ class TestTriangulateBand:
         outer = np.array([[0, 0], [30, 0], [30, 30], [0, 30]], dtype=np.float32)
         hole = np.array([[10, 10], [20, 10], [20, 20], [10, 20]], dtype=np.float32)
         poly = PolygonWithHoles(outer=outer, holes=(hole,))
-        soup, tri_count = triangulate_band([poly], band=0, inv_w=1 / 30, inv_h=1 / 30, seed_base=0)
+        soup = triangulate_band([poly], band=0, inv_w=1 / 30, inv_h=1 / 30)
+        tri_count = len(soup) // 3
         assert tri_count > 2  # 穴なしなら 2。穴があるとリング状に分割される
         # どの三角形の重心も穴の内側に落ちない
         centroids = soup[::3, 2:4] * 30.0
@@ -224,10 +237,20 @@ class TestTriangulateBand:
         )
         assert not inside_hole.any()
 
-    def test_seed_base_changes_seeds(self) -> None:
-        a, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
-        b, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=100)
-        assert a[0, 4] != b[0, 4]
+    def test_seed_ignores_other_polygons(self) -> None:
+        # 通し番号 seed の退行防止: 前に別ポリゴンがあっても同じ場所の三角形は同じ seed
+        alone = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1)
+        far = PolygonWithHoles(
+            outer=np.array([[50, 50], [60, 50], [60, 60], [50, 60]], dtype=np.float32),
+            holes=(),
+        )
+        with_filler = triangulate_band([far, _square_poly()], band=0, inv_w=0.1, inv_h=0.1)
+        alone_tris = alone.reshape(-1, 3, FLOATS_PER_VERTEX)
+        both_tris = with_filler.reshape(-1, 3, FLOATS_PER_VERTEX)
+        # filler の三角形の後ろに square の三角形が続く。square 部分の seed が単独時と一致
+        square_seeds_alone = np.sort(alone_tris[:, 0, 4])
+        square_seeds_with = np.sort(both_tris[-len(alone_tris) :, 0, 4])
+        np.testing.assert_array_equal(square_seeds_with, square_seeds_alone)
 
 
 class TestBuildSoup:
@@ -246,8 +269,7 @@ class TestBuildSoup:
 
 
 def _sample_soup() -> np.ndarray:
-    soup, _ = triangulate_band([_square_poly(10.0)], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
-    return soup
+    return triangulate_band([_square_poly(10.0)], band=0, inv_w=0.1, inv_h=0.1)
 
 
 class TestApplyShatter:
@@ -285,10 +307,7 @@ class TestApplyShatter:
 def _full_canvas_soup() -> np.ndarray:
     # キャンバス全面を覆う 2 三角形(正規化座標)
     outer = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], dtype=np.float32)
-    soup, _ = triangulate_band(
-        [PolygonWithHoles(outer=outer, holes=())], band=1, inv_w=0.1, inv_h=0.1, seed_base=0
-    )
-    return soup
+    return triangulate_band([PolygonWithHoles(outer=outer, holes=())], band=1, inv_w=0.1, inv_h=0.1)
 
 
 class TestRenderSoup:

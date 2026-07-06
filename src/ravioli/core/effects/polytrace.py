@@ -55,9 +55,20 @@ def compute_thresholds(
     return tuple(thresholds)
 
 
-def seed_of(i: int) -> float:
-    s = math.sin(i * 127.1 + 311.7) * 43758.5453
-    return s - math.floor(s)
+def seeds_at(centroids: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    """(T, 2) の重心(working px)から位置ハッシュ seed (T,) を返す。
+
+    1 working px に floor 量子化してからハッシュするため、輪郭の煮え立ちによる
+    1px 未満の重心の揺れでは seed(= 色)が変わらない。三角形の通し番号に
+    依存しないので、三角形数の増減が他の三角形の色に波及しない。
+    式はデモ WGSL の fract(sin(dot(p, (127.1, 311.7))) * 43758.5453) の 2D 版。
+    float64 に昇格してから sin を取る — float32 のまま掛けると引数が
+    数千のオーダーになり、43758.5453 倍の増幅で math.sin(float64) 基準の
+    期待値と大きくずれる(1e-3 rad の誤差が sin 後に約 40 まで拡大する)。
+    """
+    q = np.floor(centroids).astype(np.float64)
+    s = np.sin(q[:, 0] * 127.1 + q[:, 1] * 311.7) * 43758.5453
+    return (s - np.floor(s)).astype(np.float32)
 
 
 def _scale_color(color: ColorBGR, factor: float) -> ColorBGR:
@@ -180,11 +191,9 @@ def triangulate_band(
     band: int,
     inv_w: float,
     inv_h: float,
-    seed_base: int,
-) -> tuple[npt.NDArray[np.float32], int]:
+) -> npt.NDArray[np.float32]:
     """ポリゴン群を earcut し、[x, y, cx, cy, seed, band] × 頂点の soup を返す。"""
     chunks: list[npt.NDArray[np.float32]] = []
-    tri_counter = seed_base
     for poly in polys:
         rings = [poly.outer, *poly.holes]
         verts = np.concatenate(rings)
@@ -195,8 +204,7 @@ def triangulate_band(
         tri = verts[indices].reshape(-1, 3, 2)  # (T, 3, 2) 働き解像度 px
         tri_count = len(tri)
         centroids = tri.mean(axis=1)  # (T, 2)
-        seeds = np.array([seed_of(tri_counter + t) for t in range(tri_count)], dtype=np.float32)
-        tri_counter += tri_count
+        seeds = seeds_at(centroids.astype(np.float32))
         scale = np.array([inv_w, inv_h], dtype=np.float32)
         chunk = np.empty((tri_count, 3, FLOATS_PER_VERTEX), dtype=np.float32)
         chunk[:, :, 0:2] = tri * scale
@@ -205,8 +213,8 @@ def triangulate_band(
         chunk[:, :, 5] = float(band)
         chunks.append(chunk.reshape(-1, FLOATS_PER_VERTEX))
     if not chunks:
-        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32), tri_counter - seed_base
-    return np.concatenate(chunks), tri_counter - seed_base
+        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+    return np.concatenate(chunks)
 
 
 def build_soup(
@@ -216,11 +224,9 @@ def build_soup(
     inv_w = 1.0 / width
     inv_h = 1.0 / height
     chunks: list[npt.NDArray[np.float32]] = []
-    seed_base = 0
     for band, threshold in enumerate(thresholds):
         polys = band_polygons(field, threshold, tolerance)
-        soup, tri_count = triangulate_band(polys, band, inv_w, inv_h, seed_base)
-        seed_base += tri_count
+        soup = triangulate_band(polys, band, inv_w, inv_h)
         if soup.size > 0:
             chunks.append(soup)
     if not chunks:
