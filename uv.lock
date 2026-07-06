@@ -1277,6 +1277,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
     { name = "syphon-python", marker = "sys_platform == 'darwin'" },
+    { name = "torch" },
     { name = "typer" },
     { name = "ultralytics" },
 ]
@@ -1299,6 +1300,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "spoutgl", marker = "sys_platform == 'win32'" },
     { name = "syphon-python", marker = "sys_platform == 'darwin'" },
+    { name = "torch", specifier = ">=2.12.1" },
     { name = "typer" },
     { name = "ultralytics" },
 ]

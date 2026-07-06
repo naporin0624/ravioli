@@ -1,0 +1,70 @@
+"""Person segmentation (yolo11n-seg) and mask utilities."""
+
+import cv2
+import numpy as np
+import numpy.typing as npt
+import torch
+from cv2.typing import MatLike
+from ultralytics import YOLO
+
+PERSON_CLASS_ID = 0
+MASK_BINARY_THRESHOLD = 0.5
+SEG_MODEL_PATH = "yolo11n-seg.pt"
+MASK_ASPECT_TOLERANCE = 0.02
+
+
+def combine_person_masks(
+    masks: npt.NDArray[np.float32], out_size: tuple[int, int]
+) -> npt.NDArray[np.uint8]:
+    """インスタンスマスク群の和集合を 0/255 の uint8 で out_size=(w, h) に返す。"""
+    width, height = out_size
+    if masks.shape[0] == 0:
+        return np.zeros((height, width), dtype=np.uint8)
+    union = (masks.max(axis=0) >= MASK_BINARY_THRESHOLD).astype(np.uint8) * 255
+    resized = cv2.resize(union, (width, height), interpolation=cv2.INTER_NEAREST)
+    return resized.astype(np.uint8)
+
+
+def dilate_mask(mask: npt.NDArray[np.uint8], radius_px: int) -> npt.NDArray[np.uint8]:
+    """マスクを楕円カーネルで膨張させる(非同期セグの鮮度ズレを「隠しすぎ」側に倒す)。"""
+    if radius_px <= 0:
+        return mask
+    size = 2 * radius_px + 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    return np.ascontiguousarray(cv2.dilate(mask, kernel), dtype=np.uint8)
+
+
+class PersonSegmenter:
+    """yolo11n-seg の person セグメンテーション。初回 predict でモデルを自動 DL する。"""
+
+    def __init__(self, model_path: str = SEG_MODEL_PATH) -> None:
+        self._model = YOLO(model_path)
+
+    def person_mask(self, frame_bgr: MatLike, out_size: tuple[int, int]) -> npt.NDArray[np.uint8]:
+        # retina_masks=True asks ultralytics to upsample masks.data to the ORIGINAL
+        # frame shape instead of leaving them in letterboxed model-input space (which
+        # includes padding rows/cols) — without it, combine_person_masks' resize to
+        # out_size compresses the mask vertically/horizontally and leaks unmasked
+        # strips past the real head/feet extents.
+        result = self._model.predict(
+            frame_bgr, classes=[PERSON_CLASS_ID], retina_masks=True, verbose=False
+        )[0]
+        if result.masks is None:
+            width, height = out_size
+            return np.zeros((height, width), dtype=np.uint8)
+        raw = result.masks.data
+        raw_np = raw.cpu().numpy() if isinstance(raw, torch.Tensor) else raw
+        masks = raw_np.astype(np.float32)
+
+        frame_h, frame_w = frame_bgr.shape[:2]
+        mask_h, mask_w = masks.shape[1], masks.shape[2]
+        frame_aspect = frame_w / frame_h
+        mask_aspect = mask_w / mask_h
+        if abs(frame_aspect - mask_aspect) >= MASK_ASPECT_TOLERANCE:
+            raise ValueError(
+                "person mask aspect ratio does not match frame aspect ratio "
+                f"(frame={frame_w}x{frame_h} aspect={frame_aspect:.4f}, "
+                f"mask={mask_w}x{mask_h} aspect={mask_aspect:.4f}); "
+                "expected retina_masks=True to return frame-shaped masks"
+            )
+        return combine_person_masks(masks, out_size)

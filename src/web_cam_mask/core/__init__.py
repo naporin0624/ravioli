@@ -1,7 +1,7 @@
-"""Public surface of web_cam_mask.core: frame types, capture sources, and output sinks.
+"""Public surface of web_cam_mask.core: frame types, capture sources, detection, and sinks.
 
-cli and gui both build on this package and differ only as renderers; detection,
-recognition, masking, and pipeline orchestration are added in later tasks.
+cli and gui both build on this package and differ only as renderers; recognition
+and pipeline orchestration are added in later tasks.
 """
 
 from web_cam_mask.core.capture import (
@@ -17,6 +17,11 @@ from web_cam_mask.core.capture import (
     open_camera,
     read_frame,
     release_source,
+)
+from web_cam_mask.core.detection import (
+    PersonSegmenter,
+    combine_person_masks,
+    dilate_mask,
 )
 from web_cam_mask.core.frames import (
     BgrFrame,
@@ -46,6 +51,7 @@ __all__ = [
     "FrameReady",
     "FrameSink",
     "FrameSource",
+    "PersonSegmenter",
     "ReadFailed",
     "RgbaFrame",
     "SinkCreateResult",
@@ -53,7 +59,9 @@ __all__ = [
     "SyphonSink",
     "UnsupportedPlatform",
     "bgr_to_rgba",
+    "combine_person_masks",
     "create_sink",
+    "dilate_mask",
     "open_camera",
     "read_frame",
     "release_source",
