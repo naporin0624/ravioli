@@ -7,7 +7,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from web_cam_mask.core.capture import WebcamInfo
+import questionary
+
+from web_cam_mask.core.capture import WebcamInfo, format_webcam_line
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,3 +60,19 @@ def select_webcam(
     if selected is None:
         return SelectionCancelled()
     return CameraSelected(index=selected)
+
+
+SELECT_MESSAGE = "使用する webcam を選択してください (↑↓ + Enter)"
+
+
+def questionary_prompt(webcams: Sequence[WebcamInfo]) -> int | None:
+    """questionary の select UI で webcam を選ばせる。Ctrl+C は None（キャンセル）。"""
+    choices = [
+        questionary.Choice(title=format_webcam_line(info), value=info.index) for info in webcams
+    ]
+    answer: object = questionary.select(SELECT_MESSAGE, choices=choices).ask()
+    if answer is None:
+        return None
+    if not isinstance(answer, int):
+        raise TypeError(f"unexpected selection value from questionary: {answer!r}")
+    return answer
