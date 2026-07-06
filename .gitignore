@@ -25,3 +25,6 @@ node_modules/
 
 # Claude local settings
 .claude/settings.local.json
+
+# Model weights
+*.pt
