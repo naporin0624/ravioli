@@ -1,4 +1,11 @@
-from ravioli.core.sink import UnsupportedPlatform, _should_recreate_texture, create_sink
+import numpy as np
+
+from ravioli.core.sink import (
+    SpoutSink,
+    UnsupportedPlatform,
+    _should_recreate_texture,
+    create_sink,
+)
 
 
 class FakeMetalTexture:
@@ -45,3 +52,70 @@ class TestModuleImportsWithoutSyphon:
         assert hasattr(sink_module, "create_sink")
         assert hasattr(sink_module, "SyphonSink")
         assert hasattr(sink_module, "UnsupportedPlatform")
+
+
+class FakeSpoutSender:
+    def __init__(self) -> None:
+        self.name: str | None = None
+        self.created = False
+        self.closed = False
+        self.released = False
+        self.calls: list[str] = []
+        self.send_args: list[tuple[int, int, int, bool, int]] = []
+
+    def setSenderName(self, name: str) -> None:
+        self.name = name
+
+    def createOpenGL(self) -> bool:
+        self.created = True
+        self.calls.append("createOpenGL")
+        return True
+
+    def sendImage(
+        self,
+        pixels: object,
+        width: int,
+        height: int,
+        gl_format: int,
+        invert: bool,
+        host_fbo: int,
+    ) -> bool:
+        self.send_args.append((width, height, gl_format, invert, host_fbo))
+        return True
+
+    def releaseSender(self) -> None:
+        self.released = True
+        self.calls.append("releaseSender")
+
+    def closeOpenGL(self) -> bool:
+        self.closed = True
+        self.calls.append("closeOpenGL")
+        return True
+
+
+class TestSpoutSink:
+    def test_publish_sends_image_with_frame_dimensions(self) -> None:
+        sender = FakeSpoutSender()
+        sink = SpoutSink(sender=sender, gl_format=6408, invert=False)
+        frame = np.zeros((50, 100, 4), dtype=np.uint8)  # H=50, W=100, RGBA
+
+        sink.publish(frame)
+
+        assert sender.send_args == [(100, 50, 6408, False, 0)]
+
+    def test_publish_forwards_invert_flag(self) -> None:
+        sender = FakeSpoutSender()
+        sink = SpoutSink(sender=sender, gl_format=6408, invert=True)
+        frame = np.zeros((8, 8, 4), dtype=np.uint8)
+
+        sink.publish(frame)
+
+        assert sender.send_args[0][3] is True
+
+    def test_close_releases_then_closes_context(self) -> None:
+        sender = FakeSpoutSender()
+        sink = SpoutSink(sender=sender, gl_format=6408)
+
+        sink.close()
+
+        assert sender.calls == ["releaseSender", "closeOpenGL"]

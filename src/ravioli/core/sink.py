@@ -95,6 +95,59 @@ class SyphonSink:
         self._server.stop()
 
 
+class SpoutSenderLike(Protocol):
+    """The slice of SpoutGL.SpoutSender surface this module relies on.
+
+    Method names mirror SpoutGL's pybind bindings (camelCase) so a real
+    SpoutSender structurally satisfies this Protocol.
+    """
+
+    def setSenderName(self, name: str) -> None: ...
+
+    def createOpenGL(self) -> bool: ...
+
+    def sendImage(
+        self,
+        pixels: RgbaFrame,
+        width: int,
+        height: int,
+        gl_format: int,
+        invert: bool,
+        host_fbo: int,
+    ) -> bool: ...
+
+    def releaseSender(self) -> None: ...
+
+    def closeOpenGL(self) -> bool: ...
+
+
+class SpoutSink:
+    """Publishes RGBA frames to a Spout sender via SpoutGL sendImage.
+
+    The WGL context (created by the caller via createOpenGL) has thread
+    affinity, so publish() must run on the same thread that built the sender.
+    gl_format is resolved once at construction to avoid importing SpoutGL per
+    frame; invert is the sendImage bInvert flag (see PoC-confirmed value).
+    """
+
+    def __init__(
+        self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False
+    ) -> None:
+        self._sender = sender
+        self._gl_format = gl_format
+        self._invert = invert
+
+    def publish(self, frame_rgba: RgbaFrame) -> None:
+        height, width = frame_rgba.shape[0], frame_rgba.shape[1]
+        self._sender.sendImage(
+            frame_rgba, width, height, self._gl_format, self._invert, 0
+        )
+
+    def close(self) -> None:
+        self._sender.releaseSender()
+        self._sender.closeOpenGL()
+
+
 @dataclass(frozen=True)
 class UnsupportedPlatform:
     platform: str
