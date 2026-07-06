@@ -36,6 +36,8 @@ Python を書く・触るときは、下記のうち該当するものをコー�
 - **`explicit-primitive-conversion`** — `int(x)`/`str(x)`/`bool(x)`、bare `if x:`、`x or default`、`filter(None, xs)` を書きそうなとき。truthiness 崩壊禁止、条件は名前で書く（`is None` / `== ""` / `> 0`）。
 - **`prefix-match-processor`** — `str.startswith` の前方一致分岐（`"file."`/`"edit."` 等の名前空間ファミリ）が増えるとき。if-chain → `Protocol` plugin registry（`run(command) -> Result[T, Command]` + first-match runner）。
 - **`chaining-returns-results`** — dry-python `returns` の Result / FutureResult を合成・連鎖するとき。`.bind`/`.alt`/`.lash` で繋ぎ、collapse は consumption edge で1回だけ。mid-pipeline の `.unwrap()`/`isinstance(r, Success)` 禁止。
+- **`early-return-guards`** — 条件分岐を持つ関数を書く・改修するとき。前提条件は冒頭で反転して return/raise/continue、return で終わる分岐の後の `else` 禁止、`result = None` を分岐で埋めて末尾 return するパターン禁止。ネスト深さ3以上の関数を触るならまず guard 化。
+- **`three-word-naming`** — 関数・メソッド・クラスに命名するとき。3単語以内（サフィックス `_bgr`/`_px` や `_to_` も1単語カウント）。超えるなら命名でなくスコープの問題: 分解して合成するか、module/class の namespace に語を移す。テスト関数・定数は対象外。
 
 注: `returns` は未導入。Result パイプラインを使い始める時に `uv add returns` すること。
 
