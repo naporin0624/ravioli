@@ -1,6 +1,7 @@
-"""引数なし起動時の対話的 webcam 選択（純粋ロジック層）。
+"""引数なし起動時の対話的 webcam 選択。
 
-questionary 等の実 prompt は WebcamPrompt Protocol として注入する。
+純粋ロジック層（select_webcam とタグ付き結果）と、questionary を使った
+実 prompt 実装の両方をこのモジュールに置く。両者の境界は WebcamPrompt Protocol。
 """
 
 from collections.abc import Callable, Sequence

@@ -4,6 +4,7 @@ import pytest
 
 from web_cam_mask.core.capture import WebcamInfo, WebcamInfoNamed
 from web_cam_mask.webcam_select import (
+    SELECT_MESSAGE,
     CameraSelected,
     NoWebcamsAvailable,
     SelectionCancelled,
@@ -103,6 +104,7 @@ def test_questionary_prompt_builds_choices_and_returns_index(
     monkeypatch.setattr(questionary, "select", fake_select)
 
     assert questionary_prompt(FAKE_WEBCAMS) == 1
+    assert captured["message"] == SELECT_MESSAGE
     choices = captured["choices"]
     assert isinstance(choices, list)
     assert [c.title for c in choices] == [

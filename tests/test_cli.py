@@ -130,7 +130,7 @@ def test_no_args_non_tty_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> No
     result = runner.invoke(app, [])
 
     assert result.exit_code == 1
-    assert "camera" in result.output
+    assert "stdin is not a terminal" in result.output
 
 
 def test_no_args_no_webcams_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
