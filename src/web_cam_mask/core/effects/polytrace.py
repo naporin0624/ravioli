@@ -123,7 +123,9 @@ def smooth_field(
         acc = field.astype(np.float32)
     else:
         blended = smooth * prev + (1.0 - smooth) * field.astype(np.float32)
-        acc = blended.astype(np.float32)  # python float の混合演算は float64 に昇格するため戻す
+        # 実行時は NEP 50 で float32 のままだが、numpy stub の静的推論は
+        # float64 に広がるため型を固定する
+        acc = blended.astype(np.float32)
     return np.rint(acc).astype(np.uint8), acc
 
 
@@ -452,8 +454,7 @@ def process_frame(
     held_soup = state.held_soup
     # pyright は `rebuild = (... or held_soup is None or ...)` のような bool
     # 変数を経由すると held_soup の None 除外を else 節へ引き継げないため、
-    # 条件を if 自体に直接書いて else 節での narrowing を効かせる
-    # (brief に記載の既知の narrowing 制約に対する最小限の再構成)。
+    # 条件を if 自体に直接書いて else 節での narrowing を効かせる。
     if params.effect_fps == 0.0 or held_soup is None or time_sec >= state.next_effect_tick:
         thresholds = compute_thresholds(
             params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec

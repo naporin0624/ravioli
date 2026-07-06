@@ -279,6 +279,7 @@ def test_motion_params_defaults_preserve_current_behavior(monkeypatch) -> None:
     assert config.params.effect_fps == 0.0
 
 
-def test_smooth_out_of_range_is_rejected() -> None:
+def test_smooth_out_of_range_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", lambda config, camera_fps: 0)
     result = runner.invoke(app, ["0", "--smooth", "1.5"])
-    assert result.exit_code != 0
+    assert result.exit_code == 2

@@ -422,6 +422,20 @@ class TestProcessFrame:
         assert state.held_soup is not None
         assert len(state.held_soup) == triangle_count * 3
 
+    def test_smooth_accumulator_threads_through_state(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL, smooth=0.8)
+        _out, _tris, s1 = process_frame(
+            frame, params, person_mask_work=None, time_sec=0.0, state=PolytraceState()
+        )
+        assert s1.smoothed_field is not None
+        brighter = np.clip(frame.astype(np.int32) + 40, 0, 255).astype(np.uint8)
+        _out, _tris, s2 = process_frame(
+            brighter, params, person_mask_work=None, time_sec=0.1, state=s1
+        )
+        assert s2.smoothed_field is not None
+        assert not np.array_equal(s2.smoothed_field, s1.smoothed_field)
+
 
 class TestProcessFrameEffectFps:
     def _run(
