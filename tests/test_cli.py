@@ -10,6 +10,7 @@ from ravioli.core.capture import (
     WebcamInfoProbed,
     format_webcam_line,
 )
+from ravioli.core.effects.polytrace import SeedSource
 from ravioli.core.pipeline import PipelineConfig
 from ravioli.webcam_select import (
     CameraSelected,
@@ -283,3 +284,65 @@ def test_smooth_out_of_range_is_rejected(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr("ravioli.cli._run_headless", lambda config, camera_fps: 0)
     result = runner.invoke(app, ["0", "--smooth", "1.5"])
     assert result.exit_code == 2
+
+
+def test_seed_and_shade_reach_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0", "--seed", "42", "--shade", "0.5"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.seed == 42
+    assert config.params.shade == 0.5
+
+
+def test_seed_and_shade_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.seed == 0
+    assert config.params.shade == 1.0
+
+
+def test_seed_source_reaches_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0", "--seed-source", "position"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.seed_source == SeedSource.POSITION
+
+
+def test_seed_source_defaults_to_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.seed_source == SeedSource.INDEX
