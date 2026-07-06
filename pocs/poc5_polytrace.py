@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -316,6 +317,10 @@ DEFAULT_LFO_DEPTH = 0.21  # Genovese の採用値
 DEFAULT_TOLERANCE = 2.0
 DEFAULT_WORKING_WIDTH = 320
 
+MAX_CONSECUTIVE_READ_FAILURES = 30
+SYPHON_SERVER_NAME = "web-cam-mask-poc5"
+FPS_REPORT_INTERVAL_S = 2.0
+
 
 @dataclass(frozen=True)
 class PolytraceParams:
@@ -400,6 +405,113 @@ def _run_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_live(args: argparse.Namespace) -> int:
+    from web_cam_mask.core import (
+        CameraOpenFailed,
+        CameraSource,
+        EndOfStream,
+        FpsMeter,
+        FrameReady,
+        ReadFailed,
+        SyphonSink,
+        UnsupportedPlatform,
+        bgr_to_rgba,
+        create_sink,
+        open_camera,
+        read_frame,
+        release_source,
+    )
+
+    opened = open_camera(args.camera)
+    match opened:
+        case CameraOpenFailed(index=index):
+            print(f"camera open failed: index={index}", file=sys.stderr)
+            return 1
+        case CameraSource() as source:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+
+    sink_result = create_sink(SYPHON_SERVER_NAME, platform=sys.platform)
+    match sink_result:
+        case UnsupportedPlatform(platform=platform):
+            print(f"unsupported platform: {platform}", file=sys.stderr)
+            release_source(source)
+            return 1
+        case SyphonSink() as sink:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+
+    params = PolytraceParams(
+        mode=_parse_mode(args.mode),
+        gate_to_persons=args.gate,
+        explode=args.explode,
+        rotate=args.rotate,
+        jitter=args.jitter,
+    )
+    segmenter = PersonSegmenter() if args.gate else None
+    meter = FpsMeter(FPS_REPORT_INTERVAL_S)
+    started = time.monotonic()
+    failures = 0
+    seg_ms_total = 0.0
+    fx_ms_total = 0.0
+    frames = 0
+    frame_index = 0
+
+    try:
+        while time.monotonic() - started < args.duration:
+            frame_read = read_frame(source, frame_index=frame_index)
+            frame_index += 1
+            match frame_read:
+                case ReadFailed():
+                    failures += 1
+                    if failures >= MAX_CONSECUTIVE_READ_FAILURES:
+                        print("too many consecutive read failures", file=sys.stderr)
+                        break
+                    continue
+                case EndOfStream():
+                    break
+                case FrameReady(frame=frame_rgba):
+                    failures = 0
+                case _ as unreachable:
+                    assert_never(unreachable)
+
+            # read_frame already hands back RGBA (core converts on capture); the
+            # polytrace pipeline works in BGR, so convert back before processing.
+            frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
+            now = time.monotonic() - started
+            mask: npt.NDArray[np.uint8] | None = None
+            if segmenter is not None:
+                t0 = time.perf_counter()
+                frame_h, frame_w = frame_bgr.shape[:2]
+                mask = segmenter.person_mask(
+                    frame_bgr, working_size(frame_w, frame_h, params.working_width)
+                )
+                seg_ms_total += (time.perf_counter() - t0) * 1000.0
+
+            t0 = time.perf_counter()
+            out = process_frame(frame_bgr, params, mask, time_sec=now)
+            fx_ms_total += (time.perf_counter() - t0) * 1000.0
+
+            sink.publish(bgr_to_rgba(out))
+            frames += 1
+            interval_fps = meter.tick(time.monotonic())
+            if interval_fps is not None:
+                print(f"fps: {interval_fps:.1f}")
+    finally:
+        release_source(source)
+        sink.close()
+
+    summary = meter.summary()
+    if frames > 0:
+        print(
+            f"frames={frames} fps={summary.mean_fps:.1f} "
+            f"seg={seg_ms_total / frames:.1f}ms fx={fx_ms_total / frames:.1f}ms"
+        )
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PoC 5: PolyTrace FX")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -420,6 +532,18 @@ def _build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--gate", dest="gate", action="store_true", default=True)
     gate.add_argument("--no-gate", dest="gate", action="store_false")
     preview.set_defaults(func=_run_preview)
+
+    live = sub.add_parser("live", help="カメラ → polytrace → Syphon 出力")
+    live.add_argument("--camera", type=int, default=0)
+    live.add_argument("--mode", choices=[m.value for m in Mode], default=Mode.FILL.value)
+    live.add_argument("--duration", type=float, default=30.0)
+    live.add_argument("--explode", type=float, default=0.0)
+    live.add_argument("--rotate", type=float, default=0.0)
+    live.add_argument("--jitter", type=float, default=0.0)
+    live_gate = live.add_mutually_exclusive_group()
+    live_gate.add_argument("--gate", dest="gate", action="store_true", default=True)
+    live_gate.add_argument("--no-gate", dest="gate", action="store_false")
+    live.set_defaults(func=_run_live)
     return parser
 
 
