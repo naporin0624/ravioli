@@ -8,7 +8,7 @@ from typing import Protocol, assert_never
 import cv2
 from cv2.typing import MatLike
 
-from web_cam_mask.core.frames import RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
+from web_cam_mask.core.frames import BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
 
 SYNTHETIC_FRAME_INTERVAL_S = 1.0 / 60.0
 
@@ -103,6 +103,11 @@ class FrameReady:
 
 
 @dataclass(frozen=True)
+class FrameReadyBgr:
+    frame: BgrFrame
+
+
+@dataclass(frozen=True)
 class EndOfStream:
     pass
 
@@ -113,14 +118,19 @@ class ReadFailed:
 
 
 type FrameRead = FrameReady | EndOfStream | ReadFailed
+type FrameReadBgr = FrameReadyBgr | EndOfStream | ReadFailed
 
 
-def read_frame(source: FrameSource, frame_index: int) -> FrameRead:
+def read_frame_bgr(source: FrameSource, frame_index: int) -> FrameReadBgr:
+    """Same union shape as `read_frame`, but `FrameReadyBgr.frame` is BGR — no conversion
+    on the camera path. Callers that need RGBA (e.g. the Syphon-facing preview) convert
+    themselves; the capture worker's hot path no longer pays for a conversion it discards.
+    """
     match source:
         case CameraSource(capture=capture):
             ok, frame = capture.read()
             if ok:
-                return FrameReady(frame=bgr_to_rgba(frame))
+                return FrameReadyBgr(frame=frame)
             # A camera whose read failed but is still reported open is a transient
             # glitch; once it reports closed, the stream is genuinely finished.
             if not capture.isOpened():
@@ -129,7 +139,19 @@ def read_frame(source: FrameSource, frame_index: int) -> FrameRead:
         case SyntheticSource(width=width, height=height):
             # Camera reads block at the sensor rate; synthetic frames pace themselves.
             time.sleep(SYNTHETIC_FRAME_INTERVAL_S)
-            return FrameReady(frame=synthetic_rgba_frame(width, height, frame_index))
+            rgba = synthetic_rgba_frame(width, height, frame_index)
+            return FrameReadyBgr(frame=cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def read_frame(source: FrameSource, frame_index: int) -> FrameRead:
+    result = read_frame_bgr(source, frame_index)
+    match result:
+        case FrameReadyBgr(frame=frame_bgr):
+            return FrameReady(frame=bgr_to_rgba(frame_bgr))
+        case EndOfStream() | ReadFailed():
+            return result
         case _ as unreachable:
             assert_never(unreachable)
 

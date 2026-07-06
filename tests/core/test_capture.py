@@ -7,12 +7,14 @@ from web_cam_mask.core.capture import (
     CameraSource,
     EndOfStream,
     FrameReady,
+    FrameReadyBgr,
     ReadFailed,
     SyntheticSource,
     WebcamInfo,
     format_webcam_line,
     open_camera,
     read_frame,
+    read_frame_bgr,
     release_source,
 )
 
@@ -79,6 +81,48 @@ class TestReadFrameSyntheticSource:
 
         assert isinstance(result, FrameReady)
         assert result.frame.shape == (6, 8, 4)
+
+
+class TestReadFrameBgrCameraSource:
+    def test_successful_read_returns_frame_unconverted(self) -> None:
+        # BGR order: channel 0 = 255 (blue), channels 1/2 = 0 — must survive untouched.
+        bgr = np.zeros((2, 2, 3), dtype=np.uint8)
+        bgr[:, :] = (255, 0, 0)
+        source = CameraSource(capture=FakeCaptureDevice([bgr]))
+
+        result = read_frame_bgr(source, frame_index=0)
+
+        assert isinstance(result, FrameReadyBgr)
+        assert result.frame.shape == (2, 2, 3)
+        assert tuple(int(channel) for channel in result.frame[0, 0]) == (255, 0, 0)
+
+    def test_failed_read_while_still_open_is_read_failed(self) -> None:
+        source = CameraSource(
+            capture=FakeCaptureDevice([], opened_after_exhausted=True),
+        )
+
+        result = read_frame_bgr(source, frame_index=0)
+
+        assert isinstance(result, ReadFailed)
+
+    def test_failed_read_while_closed_is_end_of_stream(self) -> None:
+        source = CameraSource(
+            capture=FakeCaptureDevice([], opened_after_exhausted=False),
+        )
+
+        result = read_frame_bgr(source, frame_index=0)
+
+        assert isinstance(result, EndOfStream)
+
+
+class TestReadFrameBgrSyntheticSource:
+    def test_read_returns_bgr_frame_with_requested_size(self) -> None:
+        source = SyntheticSource(width=8, height=6)
+
+        result = read_frame_bgr(source, frame_index=0)
+
+        assert isinstance(result, FrameReadyBgr)
+        assert result.frame.shape == (6, 8, 3)
 
 
 class TestReleaseSource:
