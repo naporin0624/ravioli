@@ -90,3 +90,48 @@ CLAUDE.md 更新(core 分離要件、difit review フロー、sonnet5 subagent�
 - cv2 read / onnxruntime 推論 / numpy 変換はすべて GIL を解放するネイティブコード → **Python スレッドで実際に並行になる**。subprocess(shared_memory リングバッファ)は 8MB/フレームの共有コストと複雑さに見合わないため、GIL 競合が実測された場合のみの切り札とする
 - 設計: 出力ループ(毎フレーム、カメラレート)は「最新の検出 box」で mask を描画して即 Syphon publish。検出スレッドは自分のペース(det 640 で ~28Hz)で box を非同期更新。box の追従は IoU トラッキング + 平滑化
 - 認識(ArcFace 埋め込み)は新規トラック出現時のみ実行(トラックが続く限り再認識しない)→ 実効負荷ほぼゼロ
+
+## 追記(2026-07-06): 要件変更 — few-shot 認識を廃止し Phase 1+2 が完了
+
+詳細設計: `docs/superpowers/specs/2026-07-06-phase1-core-cli-design.md`
+
+### 要件変更(ステークホルダー決定、上記フェーズ計画・決定事項からの差分)
+
+- **顔認識(few-shot ArcFace)を廃止**。検知した人物**全員**に polytrace を適用する(登録・未登録の区別をしない)
+- マスク対象は顔ではなく**人物シルエット全体**(検出器も SCRFD(顔)→ yolo11n-seg(人物セグメンテーション)に変更。insightface 依存は PoC 保存のため残置し core には持ち込まない)
+- `duration` パラメータは実装しない。CLI は常に無期限実行、Ctrl+C(SIGINT)で正常終了(exit 0)
+- 30fps は必達要件のまま、60fps は「カメラが対応すれば」のストレッチ目標として明文化(`open_camera` に `camera_fps` リクエストを追加、実測値はカメラ依存)
+
+recognition/enrollment が core から消えたことで、Phase 1(core 抽出)と Phase 2(CLI renderer)は**1フェーズに統合**して Task 1〜6 で完了した。
+
+### 決定事項の置き換え(旧「決定事項(2026-07-06 ステークホルダー確認済み)」1〜3)
+
+| # | 旧 | 新 |
+|---|---|---|
+| 1 | マスク対象: 登録人物を隠す | **検出した人物全員を隠す**(recognition / enrollment は core に実装しない) |
+| 2 | マスク表現のデフォルト: wired-track エフェクト自体(顔向け) | **polytrace エフェクト(PoC 5 由来)を人物シルエットに適用** |
+| 3 | wired-track 適用範囲: マスク対象の顔のみ | **人物セグメンテーションマスク全域**(dilate 既定 2px の安全マージン付き) |
+
+決定事項 4(スレッド + 検出の非同期化)は変更なし。置き換えの根拠と経緯は `docs/superpowers/specs/2026-07-06-phase1-core-cli-design.md` の「要件変更」節を参照。
+
+### Phase 1 + 2 完了ステートメント
+
+`src/web_cam_mask/core/`(capture / detection / effects/polytrace / frames / pipeline / sink)+ `src/web_cam_mask/cli.py` を TDD で実装、Task 1〜6(実装 + 実機検証)完了。
+
+- `--web-cam-list`: AVFOUNDATION バックエンドで台数列挙(実機で3台確認: `[0]`〜`[2]`)
+- `web-cam-mask <id>`: headless で camera → yolo11n-seg 全員検出 → polytrace(shard mask) → Syphon publish。warm-up 中(最初のマスクが届くまで)は無出力、Ctrl+C(SIGINT)で exit 0
+- 全226テスト green、`ruff check` / `pyright` エラーゼロ
+
+### 実測値(2026-07-06、実機 macOS / AVFOUNDATION、60秒計測)
+
+| 項目 | 値 |
+|---|---|
+| カメラ | requested 60fps → 実際 **30fps**(`camera fps: 30 (requested 60)`。ハードウェア上限、60 非対応) |
+| パイプライン fps(既定: gate=True, dilate=2px, ww120) | **29.4**(60秒計測、frames=1555) |
+| fx(polytrace 描画コスト/フレーム) | 27.6ms |
+| seg_hz(検出スレッドの実行頻度) | 26.0Hz |
+| exit code | 0(SIGINT → 正常終了) |
+
+判定: **30fps 必達クリア**(29.4 >= 28。実質カメラの30fps上限に張り付いており、実測 fps < 28 の再計測(`--no-gate`)は不要だった)。**60fps ストレッチは対象外** — カメラが 60fps を受け付けなかったため(判定基準は「camera fps: 60 が確認できた場合のみ」)。60fps 対応カメラでの再検証は今後の課題として残す。
+
+Syphon 出力は目視確認済み: 検出された人物がシャード状ポリトレースで覆われ、背景(壁・棚など)は素通しのまま出力される。起動直後の warm-up 中は無出力(素顔フレームが1枚も流れない)ことを確認した。
