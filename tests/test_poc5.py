@@ -3,13 +3,16 @@ import math
 import numpy as np
 import pytest
 from poc5_polytrace import (
+    FLOATS_PER_VERTEX,
     PALETTE_BGR,
     PolygonWithHoles,
     band_polygons,
+    build_soup,
     compute_thresholds,
     fill_color,
     seed_of,
     to_luminance,
+    triangulate_band,
     video_color,
 )
 
@@ -116,3 +119,66 @@ class TestBandPolygons:
         fine = band_polygons(field, threshold=100.0, tolerance=0.5)
         coarse = band_polygons(field, threshold=100.0, tolerance=6.0)
         assert len(coarse[0].outer) < len(fine[0].outer)
+
+
+def _square_poly(size: float = 10.0) -> PolygonWithHoles:
+    outer = np.array([[0, 0], [size, 0], [size, size], [0, size]], dtype=np.float32)
+    return PolygonWithHoles(outer=outer, holes=())
+
+
+class TestTriangulateBand:
+    def test_square_yields_two_triangles(self) -> None:
+        soup, tri_count = triangulate_band(
+            [_square_poly()], band=2, inv_w=0.1, inv_h=0.1, seed_base=0
+        )
+        assert tri_count == 2
+        assert soup.shape == (6, FLOATS_PER_VERTEX)
+
+    def test_vertex_layout_and_normalization(self) -> None:
+        soup, _ = triangulate_band([_square_poly(10.0)], band=3, inv_w=0.1, inv_h=0.1, seed_base=0)
+        # x, y は inv_w/inv_h で正規化済み
+        assert soup[:, 0].max() == pytest.approx(1.0)
+        assert soup[:, 1].max() == pytest.approx(1.0)
+        # 三角形内の 3 頂点は同じ重心・seed・band を共有する
+        tri = soup[0:3]
+        assert len(set(tri[:, 2].tolist())) == 1
+        assert len(set(tri[:, 4].tolist())) == 1
+        assert all(v == 3.0 for v in soup[:, 5])
+        # 重心は 3 頂点の平均
+        assert tri[0, 2] == pytest.approx(float(tri[:, 0].mean()))
+
+    def test_hole_is_respected(self) -> None:
+        outer = np.array([[0, 0], [30, 0], [30, 30], [0, 30]], dtype=np.float32)
+        hole = np.array([[10, 10], [20, 10], [20, 20], [10, 20]], dtype=np.float32)
+        poly = PolygonWithHoles(outer=outer, holes=(hole,))
+        soup, tri_count = triangulate_band([poly], band=0, inv_w=1 / 30, inv_h=1 / 30, seed_base=0)
+        assert tri_count > 2  # 穴なしなら 2。穴があるとリング状に分割される
+        # どの三角形の重心も穴の内側に落ちない
+        centroids = soup[::3, 2:4] * 30.0
+        inside_hole = (
+            (centroids[:, 0] > 10)
+            & (centroids[:, 0] < 20)
+            & (centroids[:, 1] > 10)
+            & (centroids[:, 1] < 20)
+        )
+        assert not inside_hole.any()
+
+    def test_seed_base_changes_seeds(self) -> None:
+        a, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
+        b, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=100)
+        assert a[0, 4] != b[0, 4]
+
+
+class TestBuildSoup:
+    def test_multi_band_field(self) -> None:
+        field = _square_field(40, lo=0, hi=200)
+        field[12:28, 12:28] = 250  # 内側に明るい第二バンド領域
+        soup = build_soup(field, thresholds=(100.0, 225.0), tolerance=1.0)
+        assert soup.shape[1] == FLOATS_PER_VERTEX
+        bands = set(soup[:, 5].tolist())
+        assert bands == {0.0, 1.0}
+
+    def test_empty_field_yields_empty_soup(self) -> None:
+        field = np.zeros((40, 40), dtype=np.uint8)
+        soup = build_soup(field, thresholds=(100.0,), tolerance=1.0)
+        assert soup.shape == (0, FLOATS_PER_VERTEX)

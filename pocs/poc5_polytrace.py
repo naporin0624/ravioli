@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass
 
 import cv2
+import mapbox_earcut
 import numpy as np
 import numpy.typing as npt
 from cv2.typing import MatLike
@@ -119,3 +120,59 @@ def band_polygons(
         if int(parents[i]) == HIERARCHY_NO_PARENT and loop is not None:
             polys.append(PolygonWithHoles(outer=loop, holes=tuple(holes_by_parent.get(i, []))))
     return polys
+
+
+FLOATS_PER_VERTEX = 6
+
+
+def triangulate_band(
+    polys: list[PolygonWithHoles],
+    band: int,
+    inv_w: float,
+    inv_h: float,
+    seed_base: int,
+) -> tuple[npt.NDArray[np.float32], int]:
+    """ポリゴン群を earcut し、[x, y, cx, cy, seed, band] × 頂点の soup を返す。"""
+    chunks: list[npt.NDArray[np.float32]] = []
+    tri_counter = seed_base
+    for poly in polys:
+        rings = [poly.outer, *poly.holes]
+        verts = np.concatenate(rings)
+        ring_ends = np.cumsum([len(r) for r in rings]).astype(np.uint32)
+        indices = mapbox_earcut.triangulate_float32(verts, ring_ends)
+        if len(indices) == 0:
+            continue
+        tri = verts[indices].reshape(-1, 3, 2)  # (T, 3, 2) 働き解像度 px
+        tri_count = len(tri)
+        centroids = tri.mean(axis=1)  # (T, 2)
+        seeds = np.array([seed_of(tri_counter + t) for t in range(tri_count)], dtype=np.float32)
+        tri_counter += tri_count
+        scale = np.array([inv_w, inv_h], dtype=np.float32)
+        chunk = np.empty((tri_count, 3, FLOATS_PER_VERTEX), dtype=np.float32)
+        chunk[:, :, 0:2] = tri * scale
+        chunk[:, :, 2:4] = (centroids * scale)[:, np.newaxis, :]
+        chunk[:, :, 4] = seeds[:, np.newaxis]
+        chunk[:, :, 5] = float(band)
+        chunks.append(chunk.reshape(-1, FLOATS_PER_VERTEX))
+    if not chunks:
+        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32), tri_counter - seed_base
+    return np.concatenate(chunks), tri_counter - seed_base
+
+
+def build_soup(
+    field: npt.NDArray[np.uint8], thresholds: tuple[float, ...], tolerance: float
+) -> npt.NDArray[np.float32]:
+    height, width = field.shape
+    inv_w = 1.0 / width
+    inv_h = 1.0 / height
+    chunks: list[npt.NDArray[np.float32]] = []
+    seed_base = 0
+    for band, threshold in enumerate(thresholds):
+        polys = band_polygons(field, threshold, tolerance)
+        soup, tri_count = triangulate_band(polys, band, inv_w, inv_h, seed_base)
+        seed_base += tri_count
+        if soup.size > 0:
+            chunks.append(soup)
+    if not chunks:
+        return np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+    return np.concatenate(chunks)
