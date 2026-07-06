@@ -195,3 +195,36 @@ def test_web_cam_list_skips_interactive_selection(monkeypatch: pytest.MonkeyPatc
     result = runner.invoke(app, ["--web-cam-list"])
 
     assert result.exit_code == 0
+
+
+def test_rotate_option_reaches_pipeline_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, PipelineConfig] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0", "--rotate", "90"])
+    assert result.exit_code == 0
+    assert captured["config"].rotation == 90
+
+
+def test_rotate_defaults_to_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, PipelineConfig] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0"])
+    assert result.exit_code == 0
+    assert captured["config"].rotation == 0
+
+
+def test_rotate_rejects_invalid_angle(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", lambda config, camera_fps: 0)
+    result = runner.invoke(app, ["0", "--rotate", "45"])
+    assert result.exit_code == 2
+    assert "45" in result.output

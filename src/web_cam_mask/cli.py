@@ -29,6 +29,7 @@ from web_cam_mask.core.effects.polytrace import (
     Mode,
     PolytraceParams,
 )
+from web_cam_mask.core.frames import Rotation
 from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
 from web_cam_mask.webcam_select import (
     CameraSelected,
@@ -43,6 +44,15 @@ app = typer.Typer(add_completion=False)
 
 DEFAULT_SERVER_NAME = "web-cam-mask"
 DEFAULT_CAMERA_FPS_REQUEST = 60.0  # ストレッチ目標。カメラ非対応なら黙って既定 fps
+
+
+def parse_rotation(value: int) -> Rotation:
+    """CLI 境界で int を Rotation に狭める。不正値は typer の usage error (exit 2)。"""
+    match value:
+        case 0 | 90 | 180 | 270:
+            return value
+        case _:
+            raise typer.BadParameter(f"{value} is not one of 0, 90, 180, 270")
 
 
 def _print_webcam_list() -> None:
@@ -119,6 +129,10 @@ def main(
         float,
         typer.Option(min=1.0, help="Fixed render-loop tick rate, decoupled from camera fps."),
     ] = DEFAULT_RENDER_FPS,
+    rotate: Annotated[
+        int,
+        typer.Option(help="Clockwise camera rotation in degrees: 0, 90, 180, or 270."),
+    ] = 0,
 ) -> None:
     """Run the person-masking pipeline headless, publishing to Syphon until Ctrl+C."""
     if web_cam_list:
@@ -150,6 +164,7 @@ def main(
                 assert_never(unreachable)
     else:
         resolved_camera_index = camera_id
+    rotation = parse_rotation(rotate)
     params = PolytraceParams(
         bands=bands,
         spread=spread,
@@ -164,5 +179,6 @@ def main(
         gate_to_persons=gate,
         mask_dilate_px=dilate,
         render_fps=render_fps,
+        rotation=rotation,
     )
     raise typer.Exit(code=_run_headless(config, camera_fps))
