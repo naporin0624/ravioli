@@ -1,11 +1,15 @@
 import math
 
+import numpy as np
 import pytest
 from poc5_polytrace import (
     PALETTE_BGR,
+    PolygonWithHoles,
+    band_polygons,
     compute_thresholds,
     fill_color,
     seed_of,
+    to_luminance,
     video_color,
 )
 
@@ -63,3 +67,52 @@ class TestColors:
     def test_video_color_scales_sample(self) -> None:
         assert video_color((100, 200, 50), seed=1.0) == (100, 200, 50)
         assert video_color((100, 200, 50), seed=0.0) == (70, 140, 35)
+
+
+class TestToLuminance:
+    def test_matches_bt601_integer_formula(self) -> None:
+        # BGR 単一画素。(r*77 + g*150 + b*29) >> 8
+        bgr = np.array([[[50, 200, 100]]], dtype=np.uint8)
+        lum = to_luminance(bgr)
+        assert lum.dtype == np.uint8
+        assert int(lum[0, 0]) == (100 * 77 + 200 * 150 + 50 * 29) >> 8
+
+    def test_shape_is_hw(self) -> None:
+        bgr = np.zeros((4, 6, 3), dtype=np.uint8)
+        assert to_luminance(bgr).shape == (4, 6)
+
+
+def _square_field(size: int = 40, lo: int = 0, hi: int = 200) -> np.ndarray:
+    field = np.full((size, size), lo, dtype=np.uint8)
+    field[8:32, 8:32] = hi
+    return field
+
+
+class TestBandPolygons:
+    def test_solid_square_yields_one_polygon_no_holes(self) -> None:
+        polys: list[PolygonWithHoles] = band_polygons(
+            _square_field(), threshold=100.0, tolerance=1.0
+        )
+        assert len(polys) == 1
+        assert polys[0].holes == ()
+        assert len(polys[0].outer) >= 4
+
+    def test_square_with_hole_yields_one_polygon_one_hole(self) -> None:
+        field = _square_field()
+        field[16:24, 16:24] = 0  # 中央に穴
+        polys: list[PolygonWithHoles] = band_polygons(field, threshold=100.0, tolerance=1.0)
+        assert len(polys) == 1
+        assert len(polys[0].holes) == 1
+
+    def test_empty_field_yields_nothing(self) -> None:
+        field = np.zeros((40, 40), dtype=np.uint8)
+        assert band_polygons(field, threshold=100.0, tolerance=1.0) == []
+
+    def test_tolerance_reduces_vertex_count(self) -> None:
+        # 円は tolerance を上げるほど頂点が減る
+        field = np.zeros((80, 80), dtype=np.uint8)
+        yy, xx = np.mgrid[0:80, 0:80]
+        field[(yy - 40) ** 2 + (xx - 40) ** 2 <= 30**2] = 200
+        fine = band_polygons(field, threshold=100.0, tolerance=0.5)
+        coarse = band_polygons(field, threshold=100.0, tolerance=6.0)
+        assert len(coarse[0].outer) < len(fine[0].outer)
