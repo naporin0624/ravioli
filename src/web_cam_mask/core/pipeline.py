@@ -28,7 +28,7 @@ from web_cam_mask.core.capture import (
 )
 from web_cam_mask.core.detection import dilate_mask
 from web_cam_mask.core.effects.polytrace import PolytraceParams, process_frame, working_size
-from web_cam_mask.core.frames import FpsMeter, bgr_to_rgba
+from web_cam_mask.core.frames import FpsMeter, Rotation, bgr_to_rgba, rotate_bgr
 from web_cam_mask.core.sink import FrameSink
 
 MAX_CONSECUTIVE_READ_FAILURES = 30
@@ -55,6 +55,7 @@ class PipelineConfig:
     gate_to_persons: bool = True
     mask_dilate_px: int = DEFAULT_MASK_DILATE_PX
     render_fps: float = DEFAULT_RENDER_FPS
+    rotation: Rotation = 0
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,9 @@ class _SharedState:
         self.capture_stopped: CaptureStopReason | None = None
 
 
-def _capture_worker(state: _SharedState, source: FrameSource, stop: threading.Event) -> None:
+def _capture_worker(
+    state: _SharedState, source: FrameSource, rotation: Rotation, stop: threading.Event
+) -> None:
     failures = 0
     read_index = 0
     reason: CaptureStopReason | None = None
@@ -110,6 +113,8 @@ def _capture_worker(state: _SharedState, source: FrameSource, stop: threading.Ev
                     break
                 case FrameReadyBgr(frame=frame_bgr):
                     failures = 0
+                    # 回転はここ(検出より上流)で 1 回だけ。下流は回転を知らない。
+                    frame_bgr = rotate_bgr(frame_bgr, rotation)
                 case _ as unreachable:
                     assert_never(unreachable)
             with state.cond:
@@ -177,7 +182,10 @@ def run_pipeline(
     state = _SharedState()
     stop = threading.Event()
     capture_thread = threading.Thread(
-        target=_capture_worker, args=(state, source, stop), name="capture", daemon=True
+        target=_capture_worker,
+        args=(state, source, config.rotation, stop),
+        name="capture",
+        daemon=True,
     )
     seg_thread: threading.Thread | None = None
     if config.gate_to_persons and segmenter is not None:

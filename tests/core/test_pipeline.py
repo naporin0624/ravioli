@@ -251,3 +251,17 @@ class TestRunPipeline:
 
         with pytest.raises(ValueError):
             run_pipeline(config, _source(1), RecordingSink(), None)
+
+    def test_rotation_90_publishes_portrait_frames(self) -> None:
+        sink = RecordingSink()
+        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.01))
+        config = PipelineConfig(camera_index=0, gate_to_persons=False, rotation=90)
+        code = run_pipeline(config, source, sink, segmenter=None)
+        assert code == 0
+        assert len(sink.published) >= 1
+        # 入力 (h=36, w=64) の横長が、90° 回転で縦長 (h=64, w=36) として publish される
+        assert all(frame.shape[:2] == (64, 36) for frame in sink.published)
+
+    def test_default_rotation_is_zero(self) -> None:
+        config = PipelineConfig(camera_index=0)
+        assert config.rotation == 0
