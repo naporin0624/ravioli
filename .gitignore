@@ -1,6 +1,9 @@
 # PoC local data
 pocs/poc3_people.json
 
+# Pexels stock photos for local verification
+assets/pexels/
+
 # Python
 __pycache__/
 *.py[cod]
