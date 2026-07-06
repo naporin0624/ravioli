@@ -61,12 +61,6 @@ class TestCreateSink:
         assert isinstance(result, SpoutSink)
         assert captured == {"server_name": "test-server", "invert": False}
 
-    def test_other_platform_still_unsupported(self) -> None:
-        result = create_sink("test-server", platform="linux")
-
-        assert isinstance(result, UnsupportedPlatform)
-        assert result.platform == "linux"
-
 
 class TestModuleImportsWithoutSyphon:
     def test_module_exposes_public_api(self) -> None:

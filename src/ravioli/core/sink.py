@@ -166,7 +166,12 @@ def _open_spout_sink(server_name: str, *, invert: bool) -> SpoutSink:
 
     sender = SpoutGL.SpoutSender()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
     # createOpenGL は sendImage の前に、publish と同じスレッド上で呼ぶ必要がある。
-    sender.createOpenGL()  # pyright: ignore[reportUnknownMemberType]
+    if not sender.createOpenGL():  # pyright: ignore[reportUnknownMemberType]
+        sender.closeOpenGL()  # pyright: ignore[reportUnknownMemberType]
+        raise RuntimeError(
+            "SpoutGL createOpenGL() failed: no usable OpenGL/WGL context. "
+            "Spout output is unavailable on this machine."
+        )
     sender.setSenderName(server_name)  # pyright: ignore[reportUnknownMemberType]
     gl_rgba: int = SpoutGL.enums.GL_RGBA  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
     return SpoutSink(sender=sender, gl_format=gl_rgba, invert=invert)  # pyright: ignore[reportUnknownArgumentType]
