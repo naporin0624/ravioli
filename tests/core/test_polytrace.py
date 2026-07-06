@@ -1,0 +1,320 @@
+import math
+
+import numpy as np
+import pytest
+
+from web_cam_mask.core.effects.polytrace import (
+    FLOATS_PER_VERTEX,
+    PALETTE_BGR,
+    Mode,
+    PolygonWithHoles,
+    PolytraceParams,
+    apply_shatter,
+    band_polygons,
+    build_soup,
+    compute_thresholds,
+    fill_color,
+    gate_field,
+    process_frame,
+    render_soup,
+    seed_of,
+    to_luminance,
+    triangulate_band,
+    video_color,
+    working_size,
+)
+
+
+class TestComputeThresholds:
+    def test_spread_one_gives_evenly_spaced_bases(self) -> None:
+        # base = 255*(i+1)/(bands+1)、spread=1 は base そのまま
+        ts = compute_thresholds(bands=3, spread=1.0, lfo_rate=0.0, lfo_depth=0.0, time_sec=0.0)
+        assert ts == pytest.approx((255 / 4, 255 * 2 / 4, 255 * 3 / 4))
+
+    def test_spread_zero_collapses_to_center(self) -> None:
+        ts = compute_thresholds(bands=4, spread=0.0, lfo_rate=0.0, lfo_depth=0.0, time_sec=0.0)
+        assert ts == pytest.approx((128.0, 128.0, 128.0, 128.0))
+
+    def test_lfo_shifts_all_thresholds(self) -> None:
+        # lfoDepth * 60 * sin(2π * lfoRate * t)。rate=1Hz, t=0.25s → sin(π/2)=1 → +60*depth
+        base = compute_thresholds(bands=1, spread=1.0, lfo_rate=0.0, lfo_depth=0.0, time_sec=0.0)
+        shifted = compute_thresholds(
+            bands=1, spread=1.0, lfo_rate=1.0, lfo_depth=0.5, time_sec=0.25
+        )
+        assert shifted[0] == pytest.approx(base[0] + 30.0)
+
+    def test_clamped_to_1_254(self) -> None:
+        ts = compute_thresholds(bands=2, spread=2.0, lfo_rate=1.0, lfo_depth=1.0, time_sec=0.25)
+        assert all(1.0 <= t <= 254.0 for t in ts)
+
+
+class TestSeedOf:
+    def test_deterministic(self) -> None:
+        assert seed_of(42) == seed_of(42)
+
+    def test_in_unit_range(self) -> None:
+        assert all(0.0 <= seed_of(i) < 1.0 for i in range(1000))
+
+    def test_matches_demo_formula(self) -> None:
+        s = math.sin(7 * 127.1 + 311.7) * 43758.5453
+        assert seed_of(7) == pytest.approx(s - math.floor(s))
+
+
+class TestColors:
+    def test_palette_has_eight_colors(self) -> None:
+        assert len(PALETTE_BGR) == 8
+        assert all(len(c) == 3 for c in PALETTE_BGR)
+
+    def test_fill_color_scales_brightness_by_seed(self) -> None:
+        dark = fill_color(band=7, seed=0.0)
+        bright = fill_color(band=7, seed=1.0)
+        # 0.75 + 0.25*seed の明度ゆらぎ
+        assert all(d <= b for d, b in zip(dark, bright, strict=True))
+        assert bright == PALETTE_BGR[7]
+
+    def test_fill_color_wraps_band_index(self) -> None:
+        assert fill_color(band=9, seed=1.0) == fill_color(band=1, seed=1.0)
+
+    def test_video_color_scales_sample(self) -> None:
+        assert video_color((100, 200, 50), seed=1.0) == (100, 200, 50)
+        assert video_color((100, 200, 50), seed=0.0) == (70, 140, 35)
+
+
+class TestToLuminance:
+    def test_matches_bt601_integer_formula(self) -> None:
+        # BGR 単一画素。(r*77 + g*150 + b*29) >> 8
+        bgr = np.array([[[50, 200, 100]]], dtype=np.uint8)
+        lum = to_luminance(bgr)
+        assert lum.dtype == np.uint8
+        assert int(lum[0, 0]) == (100 * 77 + 200 * 150 + 50 * 29) >> 8
+
+    def test_shape_is_hw(self) -> None:
+        bgr = np.zeros((4, 6, 3), dtype=np.uint8)
+        assert to_luminance(bgr).shape == (4, 6)
+
+
+def _square_field(size: int = 40, lo: int = 0, hi: int = 200) -> np.ndarray:
+    field = np.full((size, size), lo, dtype=np.uint8)
+    field[8:32, 8:32] = hi
+    return field
+
+
+class TestBandPolygons:
+    def test_solid_square_yields_one_polygon_no_holes(self) -> None:
+        polys: list[PolygonWithHoles] = band_polygons(
+            _square_field(), threshold=100.0, tolerance=1.0
+        )
+        assert len(polys) == 1
+        assert polys[0].holes == ()
+        assert len(polys[0].outer) >= 4
+
+    def test_square_with_hole_yields_one_polygon_one_hole(self) -> None:
+        field = _square_field()
+        field[16:24, 16:24] = 0  # 中央に穴
+        polys: list[PolygonWithHoles] = band_polygons(field, threshold=100.0, tolerance=1.0)
+        assert len(polys) == 1
+        assert len(polys[0].holes) == 1
+
+    def test_empty_field_yields_nothing(self) -> None:
+        field = np.zeros((40, 40), dtype=np.uint8)
+        assert band_polygons(field, threshold=100.0, tolerance=1.0) == []
+
+    def test_tolerance_reduces_vertex_count(self) -> None:
+        # 円は tolerance を上げるほど頂点が減る
+        field = np.zeros((80, 80), dtype=np.uint8)
+        yy, xx = np.mgrid[0:80, 0:80]
+        field[(yy - 40) ** 2 + (xx - 40) ** 2 <= 30**2] = 200
+        fine = band_polygons(field, threshold=100.0, tolerance=0.5)
+        coarse = band_polygons(field, threshold=100.0, tolerance=6.0)
+        assert len(coarse[0].outer) < len(fine[0].outer)
+
+
+def _square_poly(size: float = 10.0) -> PolygonWithHoles:
+    outer = np.array([[0, 0], [size, 0], [size, size], [0, size]], dtype=np.float32)
+    return PolygonWithHoles(outer=outer, holes=())
+
+
+class TestTriangulateBand:
+    def test_square_yields_two_triangles(self) -> None:
+        soup, tri_count = triangulate_band(
+            [_square_poly()], band=2, inv_w=0.1, inv_h=0.1, seed_base=0
+        )
+        assert tri_count == 2
+        assert soup.shape == (6, FLOATS_PER_VERTEX)
+
+    def test_vertex_layout_and_normalization(self) -> None:
+        soup, _ = triangulate_band([_square_poly(10.0)], band=3, inv_w=0.1, inv_h=0.1, seed_base=0)
+        # x, y は inv_w/inv_h で正規化済み
+        assert soup[:, 0].max() == pytest.approx(1.0)
+        assert soup[:, 1].max() == pytest.approx(1.0)
+        # 三角形内の 3 頂点は同じ重心・seed・band を共有する
+        tri = soup[0:3]
+        assert len(set(tri[:, 2].tolist())) == 1
+        assert len(set(tri[:, 4].tolist())) == 1
+        assert all(v == 3.0 for v in soup[:, 5])
+        # 重心は 3 頂点の平均
+        assert tri[0, 2] == pytest.approx(float(tri[:, 0].mean()))
+
+    def test_hole_is_respected(self) -> None:
+        outer = np.array([[0, 0], [30, 0], [30, 30], [0, 30]], dtype=np.float32)
+        hole = np.array([[10, 10], [20, 10], [20, 20], [10, 20]], dtype=np.float32)
+        poly = PolygonWithHoles(outer=outer, holes=(hole,))
+        soup, tri_count = triangulate_band([poly], band=0, inv_w=1 / 30, inv_h=1 / 30, seed_base=0)
+        assert tri_count > 2  # 穴なしなら 2。穴があるとリング状に分割される
+        # どの三角形の重心も穴の内側に落ちない
+        centroids = soup[::3, 2:4] * 30.0
+        inside_hole = (
+            (centroids[:, 0] > 10)
+            & (centroids[:, 0] < 20)
+            & (centroids[:, 1] > 10)
+            & (centroids[:, 1] < 20)
+        )
+        assert not inside_hole.any()
+
+    def test_seed_base_changes_seeds(self) -> None:
+        a, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
+        b, _ = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1, seed_base=100)
+        assert a[0, 4] != b[0, 4]
+
+
+class TestBuildSoup:
+    def test_multi_band_field(self) -> None:
+        field = _square_field(40, lo=0, hi=200)
+        field[12:28, 12:28] = 250  # 内側に明るい第二バンド領域
+        soup = build_soup(field, thresholds=(100.0, 225.0), tolerance=1.0)
+        assert soup.shape[1] == FLOATS_PER_VERTEX
+        bands = set(soup[:, 5].tolist())
+        assert bands == {0.0, 1.0}
+
+    def test_empty_field_yields_empty_soup(self) -> None:
+        field = np.zeros((40, 40), dtype=np.uint8)
+        soup = build_soup(field, thresholds=(100.0,), tolerance=1.0)
+        assert soup.shape == (0, FLOATS_PER_VERTEX)
+
+
+def _sample_soup() -> np.ndarray:
+    soup, _ = triangulate_band([_square_poly(10.0)], band=0, inv_w=0.1, inv_h=0.1, seed_base=0)
+    return soup
+
+
+class TestApplyShatter:
+    def test_zero_params_is_identity(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=1.0, explode=0.0, rotate=0.0, jitter=0.0)
+        np.testing.assert_array_equal(out, soup)
+
+    def test_input_is_not_mutated(self) -> None:
+        soup = _sample_soup()
+        original = soup.copy()
+        apply_shatter(soup, time_sec=1.0, explode=0.3, rotate=1.0, jitter=0.5)
+        np.testing.assert_array_equal(soup, original)
+
+    def test_explode_shifts_by_seed_direction(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=0.0, explode=0.1, rotate=0.0, jitter=0.0)
+        seed = float(soup[0, 4])
+        k = 0.1 * (0.2 + 0.8 * seed)
+        expected_dx = math.cos(seed * 2.0 * math.pi) * k
+        assert float(out[0, 0] - soup[0, 0]) == pytest.approx(expected_dx, abs=1e-6)
+
+    def test_rotation_preserves_distance_to_centroid(self) -> None:
+        soup = _sample_soup()
+        out = apply_shatter(soup, time_sec=2.0, explode=0.0, rotate=1.5, jitter=0.0)
+        d_before = np.hypot(soup[:, 0] - soup[:, 2], soup[:, 1] - soup[:, 3])
+        d_after = np.hypot(out[:, 0] - soup[:, 2], out[:, 1] - soup[:, 3])
+        np.testing.assert_allclose(d_after, d_before, rtol=1e-5)
+
+    def test_empty_soup_passthrough(self) -> None:
+        empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+        assert apply_shatter(empty, 1.0, 0.5, 0.5, 0.5).shape == (0, FLOATS_PER_VERTEX)
+
+
+def _full_canvas_soup() -> np.ndarray:
+    # キャンバス全面を覆う 2 三角形(正規化座標)
+    outer = np.array([[0, 0], [10, 0], [10, 10], [0, 10]], dtype=np.float32)
+    soup, _ = triangulate_band(
+        [PolygonWithHoles(outer=outer, holes=())], band=1, inv_w=0.1, inv_h=0.1, seed_base=0
+    )
+    return soup
+
+
+class TestRenderSoup:
+    def test_fill_paints_interior(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.zeros((64, 64, 3), dtype=np.uint8)
+        render_soup(canvas, _full_canvas_soup(), Mode.FILL, source)
+        assert int(canvas[32, 32].sum()) > 0  # 中央が塗られている
+
+    def test_wire_leaves_interior_black(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.zeros((64, 64, 3), dtype=np.uint8)
+        render_soup(canvas, _full_canvas_soup(), Mode.WIRE, source)
+        assert int(canvas.sum()) > 0  # 線は描かれる
+        # 対角線・外周から離れた点は塗られない
+        assert int(canvas[16, 40].sum()) == 0
+
+    def test_video_uses_source_centroid_color(self) -> None:
+        canvas = np.zeros((64, 64, 3), dtype=np.uint8)
+        source = np.full((64, 64, 3), 200, dtype=np.uint8)
+        soup = _full_canvas_soup()
+        render_soup(canvas, soup, Mode.VIDEO, source)
+        seed = float(soup[0, 4])
+        expected = int(200 * (0.7 + 0.3 * seed))
+        assert abs(int(canvas[32, 16, 0]) - expected) <= 1
+
+    def test_empty_soup_is_noop(self) -> None:
+        canvas = np.zeros((8, 8, 3), dtype=np.uint8)
+        empty = np.empty((0, FLOATS_PER_VERTEX), dtype=np.float32)
+        render_soup(canvas, empty, Mode.FILL, canvas.copy())
+        assert int(canvas.sum()) == 0
+
+
+class TestGateField:
+    def test_zeroes_outside_mask(self) -> None:
+        field = np.full((4, 4), 200, dtype=np.uint8)
+        mask = np.zeros((4, 4), dtype=np.uint8)
+        mask[1:3, 1:3] = 255
+        gated = gate_field(field, mask)
+        assert int(gated[0, 0]) == 0
+        assert int(gated[2, 2]) == 200
+
+
+class TestWorkingSize:
+    def test_derives_height_from_aspect(self) -> None:
+        assert working_size(1280, 720, 320) == (320, 180)
+
+    def test_rounds_height(self) -> None:
+        assert working_size(1880, 1253, 320) == (320, 213)
+
+
+def _person_like_frame() -> np.ndarray:
+    # 暗い背景に明るい縦長領域(人物の代役)
+    frame = np.full((90, 160, 3), 20, dtype=np.uint8)
+    frame[10:80, 60:100] = (180, 190, 200)
+    return frame
+
+
+class TestProcessFrame:
+    def test_gated_output_covers_person_region(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL)
+        work_w, work_h = working_size(160, 90, params.working_width)
+        mask = np.zeros((work_h, work_w), dtype=np.uint8)
+        # 人物領域(フレーム比率と同じ場所)をマスクに設定
+        mask[
+            int(10 / 90 * work_h) : int(80 / 90 * work_h),
+            int(60 / 160 * work_w) : int(100 / 160 * work_w),
+        ] = 255
+        out = process_frame(frame, params, person_mask_work=mask, time_sec=0.0)
+        # 人物中央の画素は元の色(180,190,200)から変わっている(フィル or シャード)
+        assert not np.array_equal(out[45, 80], frame[45, 80])
+        # 背景は素通し
+        np.testing.assert_array_equal(out[5, 5], frame[5, 5])
+
+    def test_ungated_output_has_black_background(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL)
+        out = process_frame(frame, params, person_mask_work=None, time_sec=0.0)
+        assert out.shape == frame.shape
+        # 暗部(バンドしきい値未満)はシャードが無く黒
+        assert int(out[5, 5].sum()) == 0
