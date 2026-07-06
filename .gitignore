@@ -1,3 +1,6 @@
+# PoC local data
+pocs/poc3_people.json
+
 # Python
 __pycache__/
 *.py[cod]

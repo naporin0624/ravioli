@@ -64,6 +64,11 @@ issue, .claude/rules, skills やコードが参考になる。
   - https://github.com/naporin0624/bucatini
 
 ## resources rules
+- 検証用の実写素材（顔検出・マスク処理のテスト画像など）が必要な時は `pexels` CLI で Pexels のストックフォトを取得してよい
+    - 使い方は `/using-pexels-cli` skill を invoke して確認すること（コマンド名は `pexels`。`pexels-cli` ではない）
+    - 検索: `pexels search "<query>" -n <件数> --json` / ダウンロード: `pexels download <id> -o <dir>`
+    - HD 以上が必要な検証では download の variant は `original`（デフォルト）か `large2x` を使うこと。`-s large` は縦 ~650px しかないので使わない
+    - ダウンロード先はリポジトリ直下を汚さないよう `assets/pexels/` などに集約し、必要なら .gitignore すること
 - mockup 用の画像が必要な時は Codex CLI の組み込み画像生成スキル `$imagegen` を使うこと
 - 使い方:
     - headless（推奨）: `codex exec "<生成したい画像の説明> $imagegen"`
