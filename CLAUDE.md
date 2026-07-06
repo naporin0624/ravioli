@@ -12,11 +12,17 @@
 
 - t-wada の TDD で実装すること
 - PoC を作って細かく検証して進めること
-- 実装が終わったら lint, test 実行すること
-- husky で lint, test を担保すること
 - node の依存が必要な場合は pnpm を使って setup すること
 - version 管理は mise に任せたい
   - mise と uv の連携を調査してから
+- 実装をする前にライブラリについて知らないことがある時は context7, web で調査してから進めること。
+- husky で commit 時に lint, typecheck を実行すること
+- 勝手に commit しないこと
+- 実装は小さいタスクに分けて実装すること。実装が終わったら difit を起動して私に review 依頼すること
+- review で繰り返し受けた内容は rules, skills にすることで永続化して
+  - review の内容はまず memory に記憶して繰り返し指摘されるものは skills にすること
+- 実装は subagent に分けること。sonnet5 を利用して
+ - sonnet5 が意図しない動作を行った時それを /superpower:writing-skills で修正するための skills を作ること
 
 
 ## skills（該当コードを書く前に必ず invoke すること）
