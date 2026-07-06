@@ -1,8 +1,24 @@
+from collections.abc import Callable
+
+import pytest
 from typer.testing import CliRunner
 
 from web_cam_mask.cli import app
-from web_cam_mask.core.capture import WebcamInfoNamed, WebcamInfoProbed, format_webcam_line
+from web_cam_mask.core.capture import (
+    WebcamInfo,
+    WebcamInfoNamed,
+    WebcamInfoProbed,
+    format_webcam_line,
+)
 from web_cam_mask.core.pipeline import PipelineConfig
+from web_cam_mask.webcam_select import (
+    CameraSelected,
+    NoWebcamsAvailable,
+    SelectionCancelled,
+    SelectionResult,
+    StdinNotInteractive,
+    WebcamPrompt,
+)
 
 runner = CliRunner()
 
@@ -70,7 +86,7 @@ def test_run_defaults(monkeypatch) -> None:
         return 0
 
     monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
-    result = runner.invoke(app, [])
+    result = runner.invoke(app, ["0"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
@@ -89,8 +105,93 @@ def test_run_render_fps_option(monkeypatch) -> None:
         return 0
 
     monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["--render-fps", "30"])
+    result = runner.invoke(app, ["0", "--render-fps", "30"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
     assert config.render_fps == 30.0
+
+
+def _fake_selection(result: SelectionResult) -> Callable[..., SelectionResult]:
+    def fake_select_webcam(
+        *,
+        stdin_is_tty: bool,
+        list_webcams_fn: Callable[[], list[WebcamInfo]],
+        prompt: WebcamPrompt,
+    ) -> SelectionResult:
+        return result
+
+    return fake_select_webcam
+
+
+def test_no_args_non_tty_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", _fake_selection(StdinNotInteractive()))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 1
+    assert "camera" in result.output
+
+
+def test_no_args_no_webcams_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", _fake_selection(NoWebcamsAvailable()))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 1
+    assert "No webcams found." in result.output
+
+
+def test_no_args_cancel_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", _fake_selection(SelectionCancelled()))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 130
+    assert "cancelled" in result.output
+
+
+def test_no_args_selection_runs_pipeline_with_chosen_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", _fake_selection(CameraSelected(index=1)))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.camera_index == 1
+
+
+def test_explicit_camera_id_skips_interactive_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def must_not_be_called(**kwargs: object) -> SelectionResult:
+        raise AssertionError("select_webcam must not be called when camera_id is given")
+
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", must_not_be_called)
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", lambda config, camera_fps: 0)
+
+    result = runner.invoke(app, ["2"])
+
+    assert result.exit_code == 0
+
+
+def test_web_cam_list_skips_interactive_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def must_not_be_called(**kwargs: object) -> SelectionResult:
+        raise AssertionError("select_webcam must not be called with --web-cam-list")
+
+    monkeypatch.setattr("web_cam_mask.cli.select_webcam", must_not_be_called)
+    monkeypatch.setattr("web_cam_mask.cli.list_webcams", lambda: [])
+
+    result = runner.invoke(app, ["--web-cam-list"])
+
+    assert result.exit_code == 0

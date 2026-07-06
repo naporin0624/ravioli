@@ -30,6 +30,14 @@ from web_cam_mask.core.effects.polytrace import (
     PolytraceParams,
 )
 from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
+from web_cam_mask.webcam_select import (
+    CameraSelected,
+    NoWebcamsAvailable,
+    SelectionCancelled,
+    StdinNotInteractive,
+    questionary_prompt,
+    select_webcam,
+)
 
 app = typer.Typer(add_completion=False)
 
@@ -116,6 +124,32 @@ def main(
     if web_cam_list:
         _print_webcam_list()
         return
+    if camera_id is None:
+        selection = select_webcam(
+            stdin_is_tty=sys.stdin.isatty(),
+            list_webcams_fn=list_webcams,
+            prompt=questionary_prompt,
+        )
+        match selection:
+            case StdinNotInteractive():
+                typer.echo(
+                    "no camera_id given and stdin is not a terminal; "
+                    "pass a camera index (see --web-cam-list)",
+                    err=True,
+                )
+                raise typer.Exit(code=1)
+            case NoWebcamsAvailable():
+                typer.echo("No webcams found.", err=True)
+                raise typer.Exit(code=1)
+            case SelectionCancelled():
+                typer.echo("cancelled")
+                raise typer.Exit(code=130)
+            case CameraSelected(index=selected_index):
+                resolved_camera_index = selected_index
+            case _ as unreachable:
+                assert_never(unreachable)
+    else:
+        resolved_camera_index = camera_id
     params = PolytraceParams(
         bands=bands,
         spread=spread,
@@ -124,7 +158,7 @@ def main(
         working_width=working_width,
     )
     config = PipelineConfig(
-        camera_index=camera_id if camera_id is not None else 0,
+        camera_index=resolved_camera_index,
         server_name=server_name,
         params=params,
         gate_to_persons=gate,
