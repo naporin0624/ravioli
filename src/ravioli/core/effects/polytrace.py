@@ -96,8 +96,9 @@ def triangle_seeds(
     start_index: int,
     seed: int,
 ) -> npt.NDArray[np.float32]:
-    """seed 導出の分岐。INDEX は main 従来の通し番号列(math.sin 経路のまま —
-    np.sin に置き換えると libm の ULP 差で main とのビット同一性が壊れうる)。"""
+    """seed 導出の分岐。INDEX は従来の通し番号列で、per-triangle の math.sin 経路を
+    維持すること — np.sin に置き換えると libm の ULP 差で従来系列とのビット同一性が
+    壊れうる。"""
     match source:
         case SeedSource.INDEX:
             return np.array(

@@ -322,8 +322,8 @@ class TestTriangulateBand:
         np.testing.assert_array_equal(both_tris[-len(alone_tris) :, 0, 4], alone_tris[:, 0, 4])
 
     def test_default_index_seeds_shift_with_filler(self) -> None:
-        # デフォルト(INDEX)は main と同じ通し番号 seed: 前に別ポリゴンが入ると
-        # 後続の seed 列がズレる(この挙動こそが main とビット同一である証拠)
+        # デフォルト(INDEX)は通し番号 seed: 前に別ポリゴンが入ると後続の seed 列が
+        # ズレる。このズレ自体が INDEX の仕様(従来挙動の保存)であり、意図的に assert する
         alone, alone_count = triangulate_band([_square_poly()], band=0, inv_w=0.1, inv_h=0.1)
         far = PolygonWithHoles(
             outer=np.array([[50, 50], [60, 50], [60, 60], [50, 60]], dtype=np.float32),
