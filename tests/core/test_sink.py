@@ -36,3 +36,12 @@ class TestCreateSink:
 
         assert isinstance(result, UnsupportedPlatform)
         assert result.platform == "linux"
+
+
+class TestModuleImportsWithoutSyphon:
+    def test_module_exposes_public_api(self) -> None:
+        import ravioli.core.sink as sink_module
+
+        assert hasattr(sink_module, "create_sink")
+        assert hasattr(sink_module, "SyphonSink")
+        assert hasattr(sink_module, "UnsupportedPlatform")

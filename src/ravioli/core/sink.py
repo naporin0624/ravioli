@@ -1,17 +1,20 @@
-"""Syphon output sink: publishes RGBA frames as Metal textures."""
+"""Output sink: publishes RGBA frames to a platform texture-sharing server.
+
+macOS は Syphon(Metal)、Windows は Spout(SpoutGL/OpenGL) を使う。両プラット
+フォーム固有ライブラリは各コードパス内で遅延 import する — こうすることで、
+どちらか一方しか入っていない OS でもこのモジュール自体は import できる。
+"""
+
+from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import Protocol
-
-from syphon import (  # pyright: ignore[reportMissingTypeStubs]
-    SyphonMetalServer,
-    SyphonServerDirectory,
-)
-from syphon.utils.numpy import copy_image_to_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
-from syphon.utils.raw import create_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
+from typing import TYPE_CHECKING, Protocol
 
 from ravioli.core.frames import RgbaFrame
+
+if TYPE_CHECKING:
+    from syphon import SyphonMetalServer, SyphonServerDirectory
 
 RUN_LOOP_PUMP_INTERVAL_S = 0.001
 
@@ -43,6 +46,8 @@ def _ensure_texture(
 ) -> MetalTexture:
     if texture is not None and not _should_recreate_texture(texture, width, height):
         return texture
+    from syphon.utils.raw import create_mtl_texture  # pyright: ignore[reportMissingTypeStubs]
+
     created: MetalTexture = create_mtl_texture(device, width, height)
     return created
 
@@ -53,6 +58,8 @@ def _make_run_loop_pump() -> SyphonServerDirectory:
     Syphon discovery uses distributed notifications: without run-loop iterations the
     server never answers directory announce requests and stays invisible to clients.
     """
+    from syphon import SyphonServerDirectory  # pyright: ignore[reportMissingTypeStubs]
+
     pump = SyphonServerDirectory()
     pump.run_loop_interval = RUN_LOOP_PUMP_INTERVAL_S
     return pump
@@ -68,6 +75,10 @@ class SyphonSink:
         self._run_loop_pump = _make_run_loop_pump()
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
+        from syphon.utils.numpy import (
+            copy_image_to_mtl_texture,  # pyright: ignore[reportMissingTypeStubs]
+        )
+
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
         self._texture = _ensure_texture(
             self._texture,
@@ -97,5 +108,7 @@ def create_sink(
 ) -> SinkCreateResult:
     if platform != "darwin":
         return UnsupportedPlatform(platform=platform)
+    from syphon import SyphonMetalServer  # pyright: ignore[reportMissingTypeStubs]
+
     server = SyphonMetalServer(server_name)
     return SyphonSink(server=server, flip=flip)
