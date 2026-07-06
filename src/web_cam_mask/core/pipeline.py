@@ -187,6 +187,9 @@ def run_pipeline(
     started = time.monotonic()
     frames = 0
     fx_ms_total = 0.0
+    interval_fx_ms_total = 0.0
+    interval_frame_count = 0
+    latest_triangle_count = 0
     exit_code = 0
     last_rendered_seq = 0
     capture_thread.start()
@@ -241,16 +244,31 @@ def run_pipeline(
                 continue
             last_rendered_seq = seq
             t0 = time.perf_counter()
-            out = process_frame(
+            out, latest_triangle_count = process_frame(
                 frame,
                 config.params,
                 mask if config.gate_to_persons else None,
                 time.monotonic() - started,
             )
-            fx_ms_total += (time.perf_counter() - t0) * 1000.0
+            frame_fx_ms = (time.perf_counter() - t0) * 1000.0
+            fx_ms_total += frame_fx_ms
+            interval_fx_ms_total += frame_fx_ms
+            interval_frame_count += 1
             sink.publish(bgr_to_rgba(out))
             frames += 1
-            meter.tick(time.monotonic())
+            interval_fps = meter.tick(time.monotonic())
+            if interval_fps is not None:
+                # tris は triangle_count でシャード数自体の増減を切り分ける診断値
+                # (process_frame のドキュメント参照): fx コストが伸びても tris が
+                # 一定なら「同じシャード数で遅い」(例: seg スレッドとの GIL 競合)、
+                # tris も増えていれば「シャードが増えた」ことによるコスト増だとわかる。
+                print(
+                    f"fps={interval_fps:.1f} "
+                    f"fx={interval_fx_ms_total / interval_frame_count:.1f}ms "
+                    f"tris={latest_triangle_count}"
+                )
+                interval_fx_ms_total = 0.0
+                interval_frame_count = 0
     except KeyboardInterrupt:
         print("interrupted, shutting down")
     finally:

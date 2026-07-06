@@ -3,6 +3,7 @@ import numpy.typing as npt
 import pytest
 from cv2.typing import MatLike
 
+from web_cam_mask.core import pipeline as pipeline_module
 from web_cam_mask.core.capture import CameraSource
 from web_cam_mask.core.pipeline import PipelineConfig, run_pipeline, should_publish
 
@@ -123,6 +124,26 @@ class TestRunPipeline:
         code = run_pipeline(config, source, RecordingSink(), None)
         assert code == 1
         assert "too many consecutive read failures" in capsys.readouterr().out
+
+    def test_periodic_fps_line_is_printed_during_run(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # FPS_REPORT_INTERVAL_S=2.0 s は実時間ベースでテストするには長すぎるので 0.0 に
+        # 差し替える。FpsMeter.tick は elapsed<=0.0 のフレームだけ報告を抑制するので、
+        # report_interval_s=0.0 なら最初のフレーム以降ほぼ毎フレーム報告が発火する。
+        monkeypatch.setattr(pipeline_module, "FPS_REPORT_INTERVAL_S", 0.0)
+        sink = RecordingSink()
+        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        code = run_pipeline(config, _source(20), sink, segmenter=None)
+        assert code == 0
+        lines = capsys.readouterr().out.splitlines()
+        periodic_lines = [line for line in lines if line.startswith("fps=") and "tris=" in line]
+        assert len(periodic_lines) >= 1
+        assert " fx=" in periodic_lines[0]
+        # 最終サマリ行は別フォーマット(frames=... で始まり seg_hz= を含む)であり続ける
+        summary_lines = [line for line in lines if line.startswith("frames=")]
+        assert len(summary_lines) == 1
+        assert "seg_hz=" in summary_lines[0]
 
     def test_capture_worker_crash_exits_nonzero_with_crash_reason(
         self, capsys: pytest.CaptureFixture[str]

@@ -298,7 +298,15 @@ def process_frame(
     params: PolytraceParams,
     person_mask_work: npt.NDArray[np.uint8] | None,
     time_sec: float,
-) -> MatLike:
+) -> tuple[MatLike, int]:
+    """1 フレームを処理し `(出力フレーム, 三角形数)` を返す。
+
+    三角形数は apply_shatter の前後で変わらない(頂点の変形だけで soup の
+    行数は不変)ため apply_shatter 後に数えて構わない。呼び出し側はこれを
+    fx コスト診断に使う: 三角形数が同じままフレーム時間だけ伸びていれば
+    「同じシャード数で遅い」(GIL 競合など)、三角形数自体が増えていれば
+    「シャードが増えた」ことによるコスト増と切り分けられる。
+    """
     frame_h, frame_w = frame_bgr.shape[:2]
     work_w, work_h = working_size(frame_w, frame_h, params.working_width)
     small = cv2.resize(frame_bgr, (work_w, work_h), interpolation=cv2.INTER_AREA)
@@ -310,6 +318,7 @@ def process_frame(
     )
     soup = build_soup(field, thresholds, params.tolerance)
     soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
+    triangle_count = len(soup) // 3
 
     if person_mask_work is None:
         canvas = np.zeros_like(frame_bgr)
@@ -320,4 +329,4 @@ def process_frame(
         )
         canvas[mask_full > 0] = COLOR_FILL_BGR
     render_soup(canvas, soup, params.mode, frame_bgr)
-    return canvas
+    return canvas, triangle_count

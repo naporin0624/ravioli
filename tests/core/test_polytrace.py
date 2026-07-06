@@ -305,16 +305,17 @@ class TestProcessFrame:
             int(10 / 90 * work_h) : int(80 / 90 * work_h),
             int(60 / 160 * work_w) : int(100 / 160 * work_w),
         ] = 255
-        out = process_frame(frame, params, person_mask_work=mask, time_sec=0.0)
+        out, triangle_count = process_frame(frame, params, person_mask_work=mask, time_sec=0.0)
         # 人物中央の画素は元の色(180,190,200)から変わっている(フィル or シャード)
         assert not np.array_equal(out[45, 80], frame[45, 80])
         # 背景は素通し
         np.testing.assert_array_equal(out[5, 5], frame[5, 5])
+        assert triangle_count > 0
 
     def test_ungated_output_has_black_background(self) -> None:
         frame = _person_like_frame()
         params = PolytraceParams(mode=Mode.FILL)
-        out = process_frame(frame, params, person_mask_work=None, time_sec=0.0)
+        out, _triangle_count = process_frame(frame, params, person_mask_work=None, time_sec=0.0)
         assert out.shape == frame.shape
         # 暗部(バンドしきい値未満)はシャードが無く黒
         assert int(out[5, 5].sum()) == 0
