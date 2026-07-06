@@ -22,6 +22,7 @@ from web_cam_mask.core.effects.polytrace import (
     quantize_seed,
     render_soup,
     seed_of,
+    smooth_field,
     to_luminance,
     triangulate_band,
     video_color,
@@ -324,6 +325,40 @@ class TestGateField:
         gated = gate_field(field, mask)
         assert int(gated[0, 0]) == 0
         assert int(gated[2, 2]) == 200
+
+
+class TestSmoothField:
+    def test_zero_smooth_is_identity_and_stateless(self) -> None:
+        field = np.arange(12, dtype=np.uint8).reshape(3, 4)
+        out, acc = smooth_field(field, prev=None, smooth=0.0)
+        assert out is field
+        assert acc is None
+
+    def test_first_frame_seeds_accumulator(self) -> None:
+        field = np.full((3, 4), 200, dtype=np.uint8)
+        out, acc = smooth_field(field, prev=None, smooth=0.8)
+        assert acc is not None
+        np.testing.assert_array_equal(out, field)
+        assert acc.dtype == np.float32
+
+    def test_smoothing_damps_frame_to_frame_noise(self) -> None:
+        rng = np.random.default_rng(42)
+        base = np.full((20, 20), 128.0, dtype=np.float32)
+        noisy_a = (base + rng.normal(0.0, 20.0, base.shape)).clip(0, 255).astype(np.uint8)
+        noisy_b = (base + rng.normal(0.0, 20.0, base.shape)).clip(0, 255).astype(np.uint8)
+        raw_diff = np.abs(noisy_b.astype(np.int32) - noisy_a.astype(np.int32)).mean()
+        out_a, acc = smooth_field(noisy_a, prev=None, smooth=0.8)
+        out_b, _acc = smooth_field(noisy_b, prev=acc, smooth=0.8)
+        smoothed_diff = np.abs(out_b.astype(np.int32) - out_a.astype(np.int32)).mean()
+        assert smoothed_diff < raw_diff * 0.5
+
+    def test_shape_mismatch_resets_accumulator(self) -> None:
+        prev = np.full((10, 10), 50.0, dtype=np.float32)
+        field = np.full((20, 20), 200, dtype=np.uint8)
+        out, acc = smooth_field(field, prev=prev, smooth=0.8)
+        # 旧サイズの累積は捨てて新フィールドから再スタート
+        np.testing.assert_array_equal(out, field)
+        assert acc is not None and acc.shape == (20, 20)
 
 
 class TestWorkingSize:

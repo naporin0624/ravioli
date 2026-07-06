@@ -102,6 +102,31 @@ def to_luminance(bgr: MatLike) -> npt.NDArray[np.uint8]:
     return ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)
 
 
+DEFAULT_SMOOTH = 0.0
+
+
+def smooth_field(
+    field: npt.NDArray[np.uint8],
+    prev: npt.NDArray[np.float32] | None,
+    smooth: float,
+) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float32] | None]:
+    """輝度フィールドの時間 EMA。カメラノイズ由来の輪郭の煮え立ちを抑える。
+
+    ゲート前の生輝度に適用する前提(ゲート後に平滑化すると人物移動時に
+    マスク外へシャードが残像として漏れる)。smooth=0 は完全な恒等で
+    累積も持たない。累積サイズが合わない時(working_width 変更等)は捨てて
+    新フィールドから再スタートする。
+    """
+    if smooth == 0.0:
+        return field, None
+    if prev is None or prev.shape != field.shape:
+        acc = field.astype(np.float32)
+    else:
+        blended = smooth * prev + (1.0 - smooth) * field.astype(np.float32)
+        acc = blended.astype(np.float32)  # python float の混合演算は float64 に昇格するため戻す
+    return np.rint(acc).astype(np.uint8), acc
+
+
 @dataclass(frozen=True)
 class PolygonWithHoles:
     outer: Loop
@@ -375,6 +400,7 @@ class PolytraceParams:
     explode: float = 0.0
     rotate: float = 0.0
     jitter: float = 0.0
+    smooth: float = DEFAULT_SMOOTH
 
 
 @dataclass(frozen=True)
@@ -418,6 +444,7 @@ def process_frame(
     # 無視できる(preview で目視確認済み)。
     small = cv2.resize(frame_bgr, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
     field = to_luminance(small)
+    field, smoothed_acc = smooth_field(field, state.smoothed_field, params.smooth)
     if person_mask_work is not None:
         field = gate_field(field, person_mask_work)
     thresholds = compute_thresholds(
@@ -437,7 +464,7 @@ def process_frame(
         cv2.copyTo(_fill_canvas(frame_h, frame_w), mask_full, canvas)
     render_soup(canvas, soup, params.mode, frame_bgr)
     new_state = PolytraceState(
-        smoothed_field=state.smoothed_field,
+        smoothed_field=smoothed_acc,
         held_soup=soup,
         next_effect_tick=state.next_effect_tick,
     )
