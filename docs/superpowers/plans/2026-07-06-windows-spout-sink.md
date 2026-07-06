@@ -23,8 +23,8 @@
 ## File Structure
 
 - `pocs/poc6_camera_to_spout.py` — **新規**。実機検証用スタンドアロン PoC。`core` に依存しない。SpoutGL 直叩き。
-- `src/web_cam_mask/core/sink.py` — **改修**。(a) syphon import を遅延化、(b) `SpoutSenderLike` Protocol と `SpoutSink` を追加、(c) `create_sink` に win32 分岐と union 拡張。
-- `src/web_cam_mask/cli.py` — **改修**。`match sink_result` に `SpoutSink` ケースを追加、import 追加。
+- `src/ravioli/core/sink.py` — **改修**。(a) syphon import を遅延化、(b) `SpoutSenderLike` Protocol と `SpoutSink` を追加、(c) `create_sink` に win32 分岐と union 拡張。
+- `src/ravioli/cli.py` — **改修**。`match sink_result` に `SpoutSink` ケースを追加、import 追加。
 - `tests/core/test_sink.py` — **改修**。import 可能性テスト・`SpoutSink`・win32 dispatch のテストを追加。
 
 ---
@@ -152,16 +152,16 @@ git commit -m "poc: webcam を SpoutGL sendImage で Spout 送信し OBS で向�
 現状 `sink.py:7` の module-top `from syphon import ...` が Windows で `ModuleNotFoundError` を起こし、`core` パッケージ全体が import できない。syphon の import を各コードパスへ移し、型参照は `TYPE_CHECKING` 下に置く。macOS の実行時挙動は不変。
 
 **Files:**
-- Modify: `src/web_cam_mask/core/sink.py`
+- Modify: `src/ravioli/core/sink.py`
 - Test: `tests/core/test_sink.py`
 
 **Interfaces:**
 - Consumes: なし（既存 API 維持）。
-- Produces: `import web_cam_mask.core.sink` が syphon 非導入環境（Windows）でも成功する。`create_sink` / `SyphonSink` / `UnsupportedPlatform` / `_should_recreate_texture` のシグネチャは不変。
+- Produces: `import ravioli.core.sink` が syphon 非導入環境（Windows）でも成功する。`create_sink` / `SyphonSink` / `UnsupportedPlatform` / `_should_recreate_texture` のシグネチャは不変。
 
 - [ ] **Step 1: Windows で現状 import が失敗することを確認（red の起点）**
 
-Run: `uv run python -c "import web_cam_mask.core.sink"`
+Run: `uv run python -c "import ravioli.core.sink"`
 Expected: `ModuleNotFoundError: No module named 'syphon'`（この状態を解消するのが本タスク）。
 
 - [ ] **Step 2: import 可能性テストを追加（失敗する）**
@@ -171,7 +171,7 @@ Expected: `ModuleNotFoundError: No module named 'syphon'`（この状態を解�
 ```python
 class TestModuleImportsWithoutSyphon:
     def test_module_exposes_public_api(self) -> None:
-        import web_cam_mask.core.sink as sink_module
+        import ravioli.core.sink as sink_module
 
         assert hasattr(sink_module, "create_sink")
         assert hasattr(sink_module, "SyphonSink")
@@ -185,7 +185,7 @@ Expected: collection 段階で `ModuleNotFoundError: No module named 'syphon'`�
 
 - [ ] **Step 4: sink.py を遅延 import へ改修**
 
-`src/web_cam_mask/core/sink.py` の冒頭（docstring 〜 import ブロック）を次に置換:
+`src/ravioli/core/sink.py` の冒頭（docstring 〜 import ブロック）を次に置換:
 
 ```python
 """Output sink: publishes RGBA frames to a platform texture-sharing server.
@@ -201,7 +201,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from web_cam_mask.core.frames import RgbaFrame
+from ravioli.core.frames import RgbaFrame
 
 if TYPE_CHECKING:
     from syphon import SyphonMetalServer, SyphonServerDirectory
@@ -281,13 +281,13 @@ Expected: PASS（import 成功 + 既存 dispatch テスト green）。
 
 - [ ] **Step 6: 型・lint・全体テスト**
 
-Run: `uv run pyright src/web_cam_mask/core/sink.py` / `uv run ruff check src/web_cam_mask/core/sink.py` / `uv run pytest -q`
+Run: `uv run pyright src/ravioli/core/sink.py` / `uv run ruff check src/ravioli/core/sink.py` / `uv run pytest -q`
 Expected: すべて green。これで Windows でも `core` が import できる。
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/web_cam_mask/core/sink.py tests/core/test_sink.py
+git add src/ravioli/core/sink.py tests/core/test_sink.py
 git commit -m "refactor: sink の syphon import を遅延化し Windows で import 可能にする"
 ```
 
@@ -298,7 +298,7 @@ git commit -m "refactor: sink の syphon import を遅延化し Windows で impo
 `SpoutGL.SpoutSender` の使用面だけを Protocol で表し、`SpoutSink` をその Protocol に対して実装する。テストは fake sender で行い、SpoutGL 実体・WGL には触れない。
 
 **Files:**
-- Modify: `src/web_cam_mask/core/sink.py`
+- Modify: `src/ravioli/core/sink.py`
 - Test: `tests/core/test_sink.py`
 
 **Interfaces:**
@@ -314,7 +314,7 @@ git commit -m "refactor: sink の syphon import を遅延化し Windows で impo
 ```python
 import numpy as np
 
-from web_cam_mask.core.sink import (
+from ravioli.core.sink import (
     SpoutSink,
     UnsupportedPlatform,
     _should_recreate_texture,
@@ -396,7 +396,7 @@ Expected: FAIL（`ImportError: cannot import name 'SpoutSink'`）。
 
 - [ ] **Step 3: SpoutSenderLike と SpoutSink を実装**
 
-`src/web_cam_mask/core/sink.py` の `UnsupportedPlatform` 定義の直前（`SyphonSink` の後）に追加:
+`src/ravioli/core/sink.py` の `UnsupportedPlatform` 定義の直前（`SyphonSink` の後）に追加:
 
 ```python
 class SpoutSenderLike(Protocol):
@@ -459,13 +459,13 @@ Expected: PASS（3 件）。
 
 - [ ] **Step 5: 型・lint**
 
-Run: `uv run pyright src/web_cam_mask/core/sink.py tests/core/test_sink.py` / `uv run ruff check src/web_cam_mask/core/sink.py tests/core/test_sink.py`
+Run: `uv run pyright src/ravioli/core/sink.py tests/core/test_sink.py` / `uv run ruff check src/ravioli/core/sink.py tests/core/test_sink.py`
 Expected: エラーなし。
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/web_cam_mask/core/sink.py tests/core/test_sink.py
+git add src/ravioli/core/sink.py tests/core/test_sink.py
 git commit -m "feat: SpoutSink と SpoutSenderLike Protocol を追加(sendImage 送信)"
 ```
 
@@ -476,7 +476,7 @@ git commit -m "feat: SpoutSink と SpoutSenderLike Protocol を追加(sendImage 
 `create_sink` を darwin / win32 / その他 の 3 分岐にし、win32 は実 SpoutSender を組み立てて `SpoutSink` を返す。実体組み立ては `_open_spout_sink` に切り出し、dispatch テストは monkeypatch で SpoutGL/WGL に触れずに検証する。`invert = not flip`（flip=True → invert=False → 正立、PoC で確定した値に合わせる）。
 
 **Files:**
-- Modify: `src/web_cam_mask/core/sink.py`
+- Modify: `src/ravioli/core/sink.py`
 - Test: `tests/core/test_sink.py`
 
 **Interfaces:**
@@ -492,7 +492,7 @@ git commit -m "feat: SpoutSink と SpoutSenderLike Protocol を追加(sendImage 
 
 ```python
     def test_win32_platform_creates_spout_sink(self, monkeypatch) -> None:  # noqa: ANN001
-        import web_cam_mask.core.sink as sink_module
+        import ravioli.core.sink as sink_module
 
         captured: dict[str, object] = {}
 
@@ -522,7 +522,7 @@ Expected: FAIL（`AttributeError: ... has no attribute '_open_spout_sink'`）。
 
 - [ ] **Step 3: _open_spout_sink と 3 分岐 create_sink を実装**
 
-`src/web_cam_mask/core/sink.py` の `SinkCreateResult` の型定義を更新:
+`src/ravioli/core/sink.py` の `SinkCreateResult` の型定義を更新:
 
 ```python
 type SinkCreateResult = SyphonSink | SpoutSink | UnsupportedPlatform
@@ -564,13 +564,13 @@ Expected: PASS（全件）。
 
 - [ ] **Step 5: 型・lint**
 
-Run: `uv run pyright src/web_cam_mask/core/sink.py tests/core/test_sink.py` / `uv run ruff check src/web_cam_mask/core/sink.py tests/core/test_sink.py`
+Run: `uv run pyright src/ravioli/core/sink.py tests/core/test_sink.py` / `uv run ruff check src/ravioli/core/sink.py tests/core/test_sink.py`
 Expected: エラーなし。
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/web_cam_mask/core/sink.py tests/core/test_sink.py
+git add src/ravioli/core/sink.py tests/core/test_sink.py
 git commit -m "feat: create_sink に win32(Spout) 分岐を追加し union を拡張"
 ```
 
@@ -581,7 +581,7 @@ git commit -m "feat: create_sink に win32(Spout) 分岐を追加し union を�
 `create_sink` の union が `SpoutSink` を含むようになったため、`cli.py` の `match sink_result` に `SpoutSink` ケースを追加して網羅性（`assert_never`）を保つ。
 
 **Files:**
-- Modify: `src/web_cam_mask/cli.py`
+- Modify: `src/ravioli/cli.py`
 
 **Interfaces:**
 - Consumes: `SpoutSink`（Task 4 で union に追加）。
@@ -589,15 +589,15 @@ git commit -m "feat: create_sink に win32(Spout) 分岐を追加し union を�
 
 - [ ] **Step 1: pyright で網羅性エラーを確認（red の起点）**
 
-Run: `uv run pyright src/web_cam_mask/cli.py`
+Run: `uv run pyright src/ravioli/cli.py`
 Expected: `match` の対象に `SpoutSink` があるが対応 case がなく、`_ as unreachable` に `SpoutSink` が流れて `assert_never` の引数型が `SpoutSink` になる旨のエラー。
 
 - [ ] **Step 2: import に SpoutSink を追加**
 
-`src/web_cam_mask/cli.py` の sink 関連 import（`from web_cam_mask.core.sink import ...`）に `SpoutSink` を追加する。例:
+`src/ravioli/cli.py` の sink 関連 import（`from ravioli.core.sink import ...`）に `SpoutSink` を追加する。例:
 
 ```python
-from web_cam_mask.core.sink import (
+from ravioli.core.sink import (
     SpoutSink,
     SyphonSink,
     UnsupportedPlatform,
@@ -624,7 +624,7 @@ from web_cam_mask.core.sink import (
 
 - [ ] **Step 4: 型・lint で網羅性 green を確認**
 
-Run: `uv run pyright src/web_cam_mask/cli.py` / `uv run ruff check src/web_cam_mask/cli.py`
+Run: `uv run pyright src/ravioli/cli.py` / `uv run ruff check src/ravioli/cli.py`
 Expected: エラーなし（`SyphonSink | SpoutSink` を束ねたため `unreachable` は `Never`）。
 
 - [ ] **Step 5: 全体テスト**
@@ -634,13 +634,13 @@ Expected: 全 green。
 
 - [ ] **Step 6: 実機スモーク（任意・手動）**
 
-Run: `uv run web-cam-mask <camera-index>`（実カメラ + OBS Spout2 source: sender `web-cam-mask`）
+Run: `uv run ravioli <camera-index>`（実カメラ + OBS Spout2 source: sender `ravioli`）
 Expected: `unsupported platform: win32` で落ちず、OBS にマスク済み映像が正立表示。
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/web_cam_mask/cli.py
+git add src/ravioli/cli.py
 git commit -m "feat: cli の sink match に SpoutSink ケースを追加(Windows 対応完了)"
 ```
 

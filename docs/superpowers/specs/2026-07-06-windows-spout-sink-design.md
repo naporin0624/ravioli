@@ -2,7 +2,7 @@
 
 - 日付: 2026-07-06
 - 状態: 承認待ち
-- 対象: `src/web_cam_mask/core/sink.py`, `src/web_cam_mask/cli.py`, `pocs/`
+- 対象: `src/ravioli/core/sink.py`, `src/ravioli/cli.py`, `pocs/`
 
 ## 背景 / 目的
 
