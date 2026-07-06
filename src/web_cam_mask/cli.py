@@ -22,7 +22,11 @@ from web_cam_mask.core import (
 )
 from web_cam_mask.core.effects.polytrace import (
     DEFAULT_BANDS,
+    DEFAULT_EFFECT_FPS,
+    DEFAULT_LFO_DEPTH,
+    DEFAULT_LFO_RATE,
     DEFAULT_MODE,
+    DEFAULT_SMOOTH,
     DEFAULT_SPREAD,
     DEFAULT_TOLERANCE,
     DEFAULT_WORKING_WIDTH,
@@ -115,6 +119,20 @@ def main(
     working_width: Annotated[
         int, typer.Option(help="Analysis width in px.")
     ] = DEFAULT_WORKING_WIDTH,
+    lfo_rate: Annotated[
+        float, typer.Option(min=0.0, help="Threshold LFO rate in Hz.")
+    ] = DEFAULT_LFO_RATE,
+    lfo_depth: Annotated[
+        float, typer.Option(min=0.0, max=1.0, help="Threshold LFO depth (0 = no pulsing).")
+    ] = DEFAULT_LFO_DEPTH,
+    smooth: Annotated[
+        float,
+        typer.Option(min=0.0, max=0.95, help="Temporal luminance smoothing (0 = off)."),
+    ] = DEFAULT_SMOOTH,
+    effect_fps: Annotated[
+        float,
+        typer.Option(min=0.0, help="Shard rebuild rate in Hz (0 = every render tick)."),
+    ] = DEFAULT_EFFECT_FPS,
     gate: Annotated[
         bool, typer.Option("--gate/--no-gate", help="Mask detected persons only / whole frame.")
     ] = True,
@@ -168,9 +186,13 @@ def main(
     params = PolytraceParams(
         bands=bands,
         spread=spread,
+        lfo_rate=lfo_rate,
+        lfo_depth=lfo_depth,
         tolerance=tolerance,
         mode=mode,
         working_width=working_width,
+        smooth=smooth,
+        effect_fps=effect_fps,
     )
     config = PipelineConfig(
         camera_index=resolved_camera_index,

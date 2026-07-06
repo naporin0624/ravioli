@@ -52,6 +52,11 @@ class TestComputeThresholds:
         ts = compute_thresholds(bands=2, spread=2.0, lfo_rate=1.0, lfo_depth=1.0, time_sec=0.25)
         assert all(1.0 <= t <= 254.0 for t in ts)
 
+    def test_zero_depth_is_time_invariant(self) -> None:
+        a = compute_thresholds(bands=3, spread=1.0, lfo_rate=0.98, lfo_depth=0.0, time_sec=0.0)
+        b = compute_thresholds(bands=3, spread=1.0, lfo_rate=0.98, lfo_depth=0.0, time_sec=12.34)
+        assert a == b
+
 
 class TestSeedOf:
     def test_deterministic(self) -> None:

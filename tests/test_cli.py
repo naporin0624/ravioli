@@ -228,3 +228,57 @@ def test_rotate_rejects_invalid_angle(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(app, ["0", "--rotate", "45"])
     assert result.exit_code == 2
     assert "45" in result.output
+
+
+def test_motion_params_reach_polytrace_params(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(
+        app,
+        [
+            "0",
+            "--lfo-rate",
+            "0.5",
+            "--lfo-depth",
+            "0",
+            "--smooth",
+            "0.6",
+            "--effect-fps",
+            "15",
+        ],
+    )
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.lfo_rate == 0.5
+    assert config.params.lfo_depth == 0.0
+    assert config.params.smooth == 0.6
+    assert config.params.effect_fps == 15.0
+
+
+def test_motion_params_defaults_preserve_current_behavior(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["0"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.params.lfo_rate == 0.98
+    assert config.params.lfo_depth == 0.21
+    assert config.params.smooth == 0.0
+    assert config.params.effect_fps == 0.0
+
+
+def test_smooth_out_of_range_is_rejected() -> None:
+    result = runner.invoke(app, ["0", "--smooth", "1.5"])
+    assert result.exit_code != 0

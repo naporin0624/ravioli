@@ -54,6 +54,10 @@ uv run web-cam-mask
 | `--spread` | `1.0` | 閾値スプレッド (0-2) |
 | `--tolerance` | `3.0` | 輪郭の単純化量 (px) |
 | `--working-width` | `120` | 解析解像度の幅 (px) |
+| `--lfo-rate` | `0.98` | しきい値 LFO の周波数 Hz。輪郭の脈動速度 |
+| `--lfo-depth` | `0.21` | しきい値 LFO の深さ(0–1)。`0` で脈動停止 |
+| `--smooth` | `0.0` | 輝度フィールドの時間平滑化(0–0.95)。輪郭の細かい震えを抑える |
+| `--effect-fps` | `0` | シャード再構築レート Hz。`0` = 毎 render tick。下げるとコマ送りの見た目になる |
 | `--gate` / `--no-gate` | `--gate` | 検出した人物のみマスク / フレーム全体にエフェクト |
 | `--dilate` | `0` | マスクの膨張半径 (working px、安全マージン) |
 | `--server-name` | `web-cam-mask` | Syphon サーバー名 |
