@@ -1,6 +1,11 @@
 import numpy as np
 
-from web_cam_mask.core.frames import FpsMeter, bgr_to_rgba, synthetic_rgba_frame
+from web_cam_mask.core.frames import (
+    FpsMeter,
+    bgr_to_rgba,
+    rotate_bgr,
+    synthetic_rgba_frame,
+)
 
 
 class TestFpsMeter:
@@ -86,3 +91,54 @@ class TestSyntheticRgbaFrame:
     def test_single_row_frame_does_not_divide_by_zero(self) -> None:
         frame = synthetic_rgba_frame(width=4, height=1, phase=0)
         assert frame.shape == (1, 4, 4)
+
+
+class TestRotateBgr:
+    """2x3(h=2, w=3) の非対称フレームで 4 方向の画素位置を厳密に検証する。
+
+    各画素の B チャンネルに一意な値を入れる:
+        [[0, 1, 2],
+         [3, 4, 5]]
+    """
+
+    @staticmethod
+    def _asymmetric_frame() -> np.ndarray:
+        frame = np.zeros((2, 3, 3), dtype=np.uint8)
+        frame[:, :, 0] = np.arange(6, dtype=np.uint8).reshape(2, 3)
+        return frame
+
+    def test_rotate_0_returns_frame_unchanged(self) -> None:
+        frame = self._asymmetric_frame()
+        result = rotate_bgr(frame, 0)
+        assert np.array_equal(result, frame)
+
+    def test_rotate_90_clockwise_pixel_positions(self) -> None:
+        # 時計回り 90°: (h=2, w=3) -> (h=3, w=2)。左下の画素が左上に来る。
+        result = rotate_bgr(self._asymmetric_frame(), 90)
+        assert result.shape == (3, 2, 3)
+        expected = np.array([[3, 0], [4, 1], [5, 2]], dtype=np.uint8)
+        assert np.array_equal(result[:, :, 0], expected)
+
+    def test_rotate_180_pixel_positions(self) -> None:
+        result = rotate_bgr(self._asymmetric_frame(), 180)
+        assert result.shape == (2, 3, 3)
+        expected = np.array([[5, 4, 3], [2, 1, 0]], dtype=np.uint8)
+        assert np.array_equal(result[:, :, 0], expected)
+
+    def test_rotate_270_clockwise_pixel_positions(self) -> None:
+        # 時計回り 270° = 反時計回り 90°: 右上の画素が左上に来る。
+        result = rotate_bgr(self._asymmetric_frame(), 270)
+        assert result.shape == (3, 2, 3)
+        expected = np.array([[2, 5], [1, 4], [0, 3]], dtype=np.uint8)
+        assert np.array_equal(result[:, :, 0], expected)
+
+    def test_rotate_90_then_270_is_identity(self) -> None:
+        frame = self._asymmetric_frame()
+        assert np.array_equal(rotate_bgr(rotate_bgr(frame, 90), 270), frame)
+
+    def test_rotate_90_four_times_is_identity(self) -> None:
+        frame = self._asymmetric_frame()
+        result = frame
+        for _ in range(4):
+            result = rotate_bgr(result, 90)
+        assert np.array_equal(result, frame)

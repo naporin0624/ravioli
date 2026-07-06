@@ -1,6 +1,7 @@
 """Pure frame representations and helpers: BGR/RGBA conversion, synthetic frames, FPS metering."""
 
 from dataclasses import dataclass
+from typing import Literal, assert_never
 
 import cv2
 import numpy as np
@@ -73,3 +74,21 @@ def synthetic_rgba_frame(width: int, height: int, phase: int) -> RgbaFrame:
     frame[:, :, 2] = phase % 256
     frame[:, :, 3] = 255
     return frame
+
+
+type Rotation = Literal[0, 90, 180, 270]
+"""カメラの物理設置向きを補正する時計回りの回転角(度)。0 = 補正なし。"""
+
+
+def rotate_bgr(frame: BgrFrame, rotation: Rotation) -> BgrFrame:
+    match rotation:
+        case 0:
+            return frame
+        case 90:
+            return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+        case 180:
+            return cv2.rotate(frame, cv2.ROTATE_180)
+        case 270:
+            return cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        case _ as unreachable:
+            assert_never(unreachable)
