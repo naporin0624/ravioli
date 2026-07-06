@@ -272,6 +272,7 @@ def render_soup(
 PERSON_CLASS_ID = 0
 MASK_BINARY_THRESHOLD = 0.5
 SEG_MODEL_PATH = "yolo11n-seg.pt"
+MASK_ASPECT_TOLERANCE = 0.02
 
 
 def combine_person_masks(
@@ -301,13 +302,32 @@ class PersonSegmenter:
         self._model = YOLO(model_path)
 
     def person_mask(self, frame_bgr: MatLike, out_size: tuple[int, int]) -> npt.NDArray[np.uint8]:
-        result = self._model.predict(frame_bgr, classes=[PERSON_CLASS_ID], verbose=False)[0]
+        # retina_masks=True asks ultralytics to upsample masks.data to the ORIGINAL
+        # frame shape instead of leaving them in letterboxed model-input space (which
+        # includes padding rows/cols) — without it, combine_person_masks' resize to
+        # out_size compresses the mask vertically/horizontally and leaks unmasked
+        # strips past the real head/feet extents.
+        result = self._model.predict(
+            frame_bgr, classes=[PERSON_CLASS_ID], retina_masks=True, verbose=False
+        )[0]
         if result.masks is None:
             width, height = out_size
             return np.zeros((height, width), dtype=np.uint8)
         raw = result.masks.data
         raw_np = raw.cpu().numpy() if isinstance(raw, torch.Tensor) else raw
         masks = raw_np.astype(np.float32)
+
+        frame_h, frame_w = frame_bgr.shape[:2]
+        mask_h, mask_w = masks.shape[1], masks.shape[2]
+        frame_aspect = frame_w / frame_h
+        mask_aspect = mask_w / mask_h
+        if abs(frame_aspect - mask_aspect) >= MASK_ASPECT_TOLERANCE:
+            raise ValueError(
+                "person mask aspect ratio does not match frame aspect ratio "
+                f"(frame={frame_w}x{frame_h} aspect={frame_aspect:.4f}, "
+                f"mask={mask_w}x{mask_h} aspect={mask_aspect:.4f}); "
+                "expected retina_masks=True to return frame-shaped masks"
+            )
         return combine_person_masks(masks, out_size)
 
 
@@ -475,6 +495,7 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
     fx_ms_total = 0.0
     frames = 0
     frame_index = 0
+    aborted_due_to_failures = False
 
     while time.monotonic() - started < args.duration:
         frame_read = read_frame(source, frame_index=frame_index)
@@ -484,6 +505,7 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
                 failures += 1
                 if failures >= MAX_CONSECUTIVE_READ_FAILURES:
                     print("too many consecutive read failures", file=sys.stderr)
+                    aborted_due_to_failures = True
                     break
                 continue
             case EndOfStream():
@@ -522,7 +544,7 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
             f"frames={frames} fps={summary.mean_fps:.1f} "
             f"seg={seg_ms_total / frames:.1f}ms fx={fx_ms_total / frames:.1f}ms"
         )
-    return 0
+    return 1 if aborted_due_to_failures else 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
