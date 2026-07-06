@@ -1,9 +1,14 @@
+import numpy as np
+import poc4_wired_mask
 import pytest
+from poc2_face_detection import DetectedFace
 from poc4_wired_mask import (
     ECHO_MAX_LEN,
     RDP_EPSILON_NORM,
     WIRE_MAX_DISTANCE_NORM,
     EchoTrail,
+    Variant,
+    apply_variant_to_face,
     box_centroid,
     echo_alpha,
     expand_box,
@@ -240,3 +245,34 @@ class TestJitteredContour:
 
     def test_empty_contour_is_unchanged(self) -> None:
         assert jittered_contour((), scale=0.5, offset=(5, 5)) == ()
+
+
+class TestApplyVariantToFaceDebugHud:
+    """`debug_hud` gates the HUD overlay (box border, marker, labels); mask rendering
+    itself is unaffected either way."""
+
+    def _face(self) -> DetectedFace:
+        return DetectedFace(box=(50, 50, 120, 120), score=0.9, landmarks=())
+
+    def test_hud_is_not_drawn_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[object] = []
+        monkeypatch.setattr(poc4_wired_mask, "_draw_hud", lambda *args: calls.append(args))
+        frame = np.zeros((200, 200, 3), dtype=np.uint8)
+        apply_variant_to_face(
+            frame, self._face(), Variant.WIRED_PLEXUS, frame_index=0, trail=EchoTrail()
+        )
+        assert calls == []
+
+    def test_hud_is_drawn_when_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[object] = []
+        monkeypatch.setattr(poc4_wired_mask, "_draw_hud", lambda *args: calls.append(args))
+        frame = np.zeros((200, 200, 3), dtype=np.uint8)
+        apply_variant_to_face(
+            frame,
+            self._face(),
+            Variant.WIRED_PLEXUS,
+            frame_index=0,
+            trail=EchoTrail(),
+            debug_hud=True,
+        )
+        assert len(calls) == 1

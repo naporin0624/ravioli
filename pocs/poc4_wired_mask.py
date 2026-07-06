@@ -605,9 +605,11 @@ def apply_variant_to_face(
     variant: Variant,
     frame_index: int,
     trail: EchoTrail,
+    debug_hud: bool = False,
 ) -> None:
     """Mask one detected face in place: opaque fill (identity-hiding) + the variant's
-    vector art, then the HUD overlay."""
+    vector art. The HUD overlay (tracking box, center marker, labels) is debug-only and
+    drawn only when `debug_hud` is set — it is not part of the default mask output."""
     frame_height, frame_width = frame.shape[0], frame.shape[1]
     fill_box = clamp_box(expand_box(face.box, FACE_FILL_EXPAND_RATIO), frame_width, frame_height)
     x1, y1, x2, y2 = fill_box
@@ -626,7 +628,8 @@ def apply_variant_to_face(
         case _ as unreachable:
             assert_never(unreachable)
 
-    _draw_hud(frame, face, frame_width, frame_height)
+    if debug_hud:
+        _draw_hud(frame, face, frame_width, frame_height)
 
 
 def _simulated_trail(
@@ -664,6 +667,13 @@ def image(
     trail_frames: Annotated[
         int, typer.Option(help="Simulated echo-history frames for the still-image trail look.")
     ] = 4,
+    debug_hud: Annotated[
+        bool,
+        typer.Option(
+            "--debug-hud/--no-debug-hud",
+            help="Overlay the debug HUD (tracking box, center marker, labels).",
+        ),
+    ] = False,
 ) -> None:
     """Detect every face, mask it with the chosen variant, and save an annotated copy."""
     frame = cv2.imread(str(path))
@@ -681,7 +691,7 @@ def image(
     frame_height, frame_width = frame.shape[0], frame.shape[1]
     for face in faces:
         trail = _simulated_trail(face, frame_width, frame_height, trail_frames)
-        apply_variant_to_face(frame, face, variant, frame_index=0, trail=trail)
+        apply_variant_to_face(frame, face, variant, frame_index=0, trail=trail, debug_hud=debug_hud)
 
     output_path = _variant_output_path(path, variant)
     if not cv2.imwrite(str(output_path), frame):
@@ -710,6 +720,13 @@ def preview(
     output_dir: Annotated[Path, typer.Option(help="Directory to save the comparison PNG.")] = Path(
         "assets/previews"
     ),
+    debug_hud: Annotated[
+        bool,
+        typer.Option(
+            "--debug-hud/--no-debug-hud",
+            help="Overlay the debug HUD (tracking box, center marker, labels).",
+        ),
+    ] = False,
 ) -> None:
     """Render all three variants side-by-side (labeled A/B/C) for stakeholder review."""
     frame = cv2.imread(str(path))
@@ -728,7 +745,9 @@ def preview(
         panel = frame.copy()
         for face in faces:
             trail = _simulated_trail(face, frame_width, frame_height, trail_frames)
-            apply_variant_to_face(panel, face, variant, frame_index=0, trail=trail)
+            apply_variant_to_face(
+                panel, face, variant, frame_index=0, trail=trail, debug_hud=debug_hud
+            )
         _label_panel(panel, variant)
         panels.append(panel)
 
@@ -755,6 +774,7 @@ def _live_loop(
     server: SyphonMetalServer,
     duration_s: float,
     flip: bool,
+    debug_hud: bool = False,
 ) -> LiveMaskReport:
     run_loop_pump = make_run_loop_pump()
     meter = FpsMeter(FPS_REPORT_INTERVAL_S)
@@ -780,7 +800,7 @@ def _live_loop(
 
         effect_started = time.perf_counter()
         for face, trail in zip(faces, trails, strict=True):
-            apply_variant_to_face(frame, face, variant, frame_index, trail)
+            apply_variant_to_face(frame, face, variant, frame_index, trail, debug_hud=debug_hud)
         if len(faces) > 0:
             effect_ms.append((time.perf_counter() - effect_started) * 1000.0 / len(faces))
 
@@ -823,6 +843,13 @@ def live(
     flip: Annotated[
         bool, typer.Option("--flip/--no-flip", help="Publish frames as vertically flipped.")
     ] = True,
+    debug_hud: Annotated[
+        bool,
+        typer.Option(
+            "--debug-hud/--no-debug-hud",
+            help="Overlay the debug HUD (tracking box, center marker, labels).",
+        ),
+    ] = False,
 ) -> None:
     """Mask every detected face on live camera frames and publish the result to Syphon."""
     detector = create_detector(det_size)
@@ -839,7 +866,7 @@ def live(
             f"publishing to Syphon server '{server_name}' for {duration:.0f}s "
             f"(variant {variant.value})"
         )
-        report = _live_loop(capture, detector, variant, server, duration, flip)
+        report = _live_loop(capture, detector, variant, server, duration, flip, debug_hud)
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     finally:
