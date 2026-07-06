@@ -61,7 +61,9 @@ class CaptureEnded:
 
 @dataclass(frozen=True)
 class CaptureFailed:
-    """read 失敗が連続許容回数を超えた — 異常終了。"""
+    """capture が続行不能になった — 異常終了。`reason` が原因を区別する。"""
+
+    reason: str = "too many consecutive read failures"
 
 
 type CaptureStopReason = CaptureEnded | CaptureFailed
@@ -113,7 +115,7 @@ def _capture_worker(state: _SharedState, source: FrameSource, stop: threading.Ev
                 state.frame_seq += 1
                 state.cond.notify_all()
     except Exception:
-        reason = CaptureFailed()
+        reason = CaptureFailed(reason="capture worker crashed")
         raise
     finally:
         # 正常終了・異常終了のどちらでも render loop を必ず起こす。
@@ -217,8 +219,8 @@ def run_pipeline(
                 match stopped:
                     case CaptureEnded():
                         exit_code = 0
-                    case CaptureFailed():
-                        print("too many consecutive read failures")
+                    case CaptureFailed(reason=fail_reason):
+                        print(fail_reason)
                         exit_code = 1
                     case _ as unreachable:
                         assert_never(unreachable)
@@ -227,13 +229,15 @@ def run_pipeline(
                 # Warm-up hold: this frame is newer than last_rendered_seq but has no
                 # mask yet. Do NOT advance last_rendered_seq — otherwise the very last
                 # frame before capture stops would be marked "seen" without ever being
-                # published, and no future frame would arrive to trigger a retry. If
-                # capture already stopped, poll briefly instead of spinning: the
-                # wait_for predicate above would otherwise return instantly forever
-                # once capture_stopped is set, busy-looping until the mask arrives.
-                if stopped is not None:
-                    with state.cond:
-                        state.cond.wait(SEG_IDLE_WAIT_S)
+                # published, and no future frame would arrive to trigger a retry.
+                # The short wait covers both phases of warm-up: while a pending frame
+                # is unpublishable the wait_for predicate above stays true (frame_seq
+                # already differs; after capture stops, capture_stopped too), so
+                # wait_for returns instantly and this loop would otherwise busy-spin
+                # at full CPU — right when the segmenter runs its slowest first
+                # inference. Seg's notify_all on mask arrival wakes it early.
+                with state.cond:
+                    state.cond.wait(SEG_IDLE_WAIT_S)
                 continue
             last_rendered_seq = seq
             t0 = time.perf_counter()

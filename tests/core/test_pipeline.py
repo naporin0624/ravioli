@@ -116,9 +116,29 @@ class TestRunPipeline:
         assert code == 1
         assert sink.published == []  # マスクが一度も来ないので何も流れない
 
-    def test_capture_failure_exits_nonzero(self) -> None:
+    def test_capture_failure_exits_nonzero(self, capsys: pytest.CaptureFixture[str]) -> None:
         # 開いたまま read だけ失敗し続けるデバイス → ReadFailed が 30 連続 → CaptureFailed
         source = CameraSource(capture=FakeCaptureDevice([], opened_after_exhausted=True))
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
         code = run_pipeline(config, source, RecordingSink(), None)
         assert code == 1
+        assert "too many consecutive read failures" in capsys.readouterr().out
+
+    def test_capture_worker_crash_exits_nonzero_with_crash_reason(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        class ExplodingCaptureDevice:
+            def read(self) -> tuple[bool, np.ndarray]:
+                raise RuntimeError("device unplugged")
+
+            def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture
+                return True
+
+            def release(self) -> None:
+                pass
+
+        source = CameraSource(capture=ExplodingCaptureDevice())
+        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        code = run_pipeline(config, source, RecordingSink(), None)
+        assert code == 1
+        assert "capture worker crashed" in capsys.readouterr().out
