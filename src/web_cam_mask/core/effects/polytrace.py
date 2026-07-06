@@ -386,6 +386,7 @@ DEFAULT_LFO_DEPTH = 0.21  # Genovese の採用値
 DEFAULT_TOLERANCE = 3.0
 DEFAULT_WORKING_WIDTH = 120
 DEFAULT_MODE = Mode.VIDEO
+DEFAULT_EFFECT_FPS = 0.0  # 0 = 毎 render tick 再構築(従来挙動)
 
 
 @dataclass(frozen=True)
@@ -401,6 +402,7 @@ class PolytraceParams:
     rotate: float = 0.0
     jitter: float = 0.0
     smooth: float = DEFAULT_SMOOTH
+    effect_fps: float = DEFAULT_EFFECT_FPS
 
 
 @dataclass(frozen=True)
@@ -447,11 +449,28 @@ def process_frame(
     field, smoothed_acc = smooth_field(field, state.smoothed_field, params.smooth)
     if person_mask_work is not None:
         field = gate_field(field, person_mask_work)
-    thresholds = compute_thresholds(
-        params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec
-    )
-    soup = build_soup(field, thresholds, params.tolerance)
-    soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
+    held_soup = state.held_soup
+    # pyright は `rebuild = (... or held_soup is None or ...)` のような bool
+    # 変数を経由すると held_soup の None 除外を else 節へ引き継げないため、
+    # 条件を if 自体に直接書いて else 節での narrowing を効かせる
+    # (brief に記載の既知の narrowing 制約に対する最小限の再構成)。
+    if params.effect_fps == 0.0 or held_soup is None or time_sec >= state.next_effect_tick:
+        thresholds = compute_thresholds(
+            params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec
+        )
+        soup = build_soup(field, thresholds, params.tolerance)
+        soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
+        if params.effect_fps > 0.0:
+            # render loop(pipeline.py)と同じスパイラル防止則: 遅延しても
+            # 1 interval 分しか巻き戻さない(ないと停滞後に間隔ゼロの
+            # 再構築バーストが起こる)。
+            interval = 1.0 / params.effect_fps
+            next_effect_tick = max(state.next_effect_tick + interval, time_sec - interval)
+        else:
+            next_effect_tick = state.next_effect_tick
+    else:
+        soup = held_soup
+        next_effect_tick = state.next_effect_tick
     triangle_count = len(soup) // 3
 
     if person_mask_work is None:
@@ -466,6 +485,6 @@ def process_frame(
     new_state = PolytraceState(
         smoothed_field=smoothed_acc,
         held_soup=soup,
-        next_effect_tick=state.next_effect_tick,
+        next_effect_tick=next_effect_tick,
     )
     return canvas, triangle_count, new_state

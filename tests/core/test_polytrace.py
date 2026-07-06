@@ -416,3 +416,45 @@ class TestProcessFrame:
         # デフォルト(effect_fps=0)では毎回再構築し、その soup を state に保持する
         assert state.held_soup is not None
         assert len(state.held_soup) == triangle_count * 3
+
+
+class TestProcessFrameEffectFps:
+    def _run(
+        self, time_sec: float, state: PolytraceState, effect_fps: float = 5.0
+    ) -> tuple[int, PolytraceState]:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL, effect_fps=effect_fps)
+        _out, triangle_count, new_state = process_frame(
+            frame, params, person_mask_work=None, time_sec=time_sec, state=state
+        )
+        return triangle_count, new_state
+
+    def test_holds_soup_between_ticks(self) -> None:
+        # effect_fps=5 → interval 0.2s。0.05s 後はまだ tick 前なので同一 soup を保持
+        _tris, s1 = self._run(time_sec=0.0, state=PolytraceState())
+        _tris, s2 = self._run(time_sec=0.05, state=s1)
+        assert s2.held_soup is s1.held_soup
+
+    def test_rebuilds_at_tick(self) -> None:
+        _tris, s1 = self._run(time_sec=0.0, state=PolytraceState())
+        _tris, s2 = self._run(time_sec=0.25, state=s1)
+        assert s2.held_soup is not s1.held_soup
+        assert s2.next_effect_tick > s1.next_effect_tick
+
+    def test_effect_fps_zero_rebuilds_every_call(self) -> None:
+        _tris, s1 = self._run(time_sec=0.0, state=PolytraceState(), effect_fps=0.0)
+        _tris, s2 = self._run(time_sec=0.001, state=s1, effect_fps=0.0)
+        assert s2.held_soup is not s1.held_soup
+
+    def test_triangle_count_comes_from_held_soup(self) -> None:
+        tris1, s1 = self._run(time_sec=0.0, state=PolytraceState())
+        tris2, s2 = self._run(time_sec=0.05, state=s1)
+        assert s1.held_soup is not None
+        assert tris2 == tris1 == len(s1.held_soup) // 3
+
+    def test_long_stall_does_not_burst(self) -> None:
+        # 大幅遅延後も next_effect_tick は現在時刻の 1 interval 以内に留まり、
+        # 以降の tick が間隔ゼロで連続再構築(バースト)しない
+        _tris, s1 = self._run(time_sec=0.0, state=PolytraceState())
+        _tris, s2 = self._run(time_sec=10.0, state=s1)
+        assert s2.next_effect_tick >= 10.0 - 0.2
