@@ -247,10 +247,9 @@ class TestTriangulateBand:
         with_filler = triangulate_band([far, _square_poly()], band=0, inv_w=0.1, inv_h=0.1)
         alone_tris = alone.reshape(-1, 3, FLOATS_PER_VERTEX)
         both_tris = with_filler.reshape(-1, 3, FLOATS_PER_VERTEX)
-        # filler の三角形の後ろに square の三角形が続く。square 部分の seed が単独時と一致
-        square_seeds_alone = np.sort(alone_tris[:, 0, 4])
-        square_seeds_with = np.sort(both_tris[-len(alone_tris) :, 0, 4])
-        np.testing.assert_array_equal(square_seeds_with, square_seeds_alone)
+        # filler の三角形の後ろに square の三角形が続く。triangulate_band はポリゴンを
+        # 順に処理するため、square の三角形は単独時と同じ順序で並ぶ — 要素ごとに一致
+        np.testing.assert_array_equal(both_tris[-len(alone_tris) :, 0, 4], alone_tris[:, 0, 4])
 
 
 class TestBuildSoup:

@@ -204,7 +204,7 @@ def triangulate_band(
         tri = verts[indices].reshape(-1, 3, 2)  # (T, 3, 2) 働き解像度 px
         tri_count = len(tri)
         centroids = tri.mean(axis=1)  # (T, 2)
-        seeds = seeds_at(centroids.astype(np.float32))
+        seeds = seeds_at(centroids)
         scale = np.array([inv_w, inv_h], dtype=np.float32)
         chunk = np.empty((tri_count, 3, FLOATS_PER_VERTEX), dtype=np.float32)
         chunk[:, :, 0:2] = tri * scale
