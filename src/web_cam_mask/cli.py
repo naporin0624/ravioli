@@ -29,7 +29,7 @@ from web_cam_mask.core.effects.polytrace import (
     Mode,
     PolytraceParams,
 )
-from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX
+from web_cam_mask.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
 
 app = typer.Typer(add_completion=False)
 
@@ -107,6 +107,10 @@ def main(
     camera_fps: Annotated[
         float, typer.Option(help="Requested camera fps (best effort).")
     ] = DEFAULT_CAMERA_FPS_REQUEST,
+    render_fps: Annotated[
+        float,
+        typer.Option(min=1.0, help="Fixed render-loop tick rate, decoupled from camera fps."),
+    ] = DEFAULT_RENDER_FPS,
 ) -> None:
     """Run the person-masking pipeline headless, publishing to Syphon until Ctrl+C."""
     if web_cam_list:
@@ -125,5 +129,6 @@ def main(
         params=params,
         gate_to_persons=gate,
         mask_dilate_px=dilate,
+        render_fps=render_fps,
     )
     raise typer.Exit(code=_run_headless(config, camera_fps))

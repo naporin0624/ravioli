@@ -72,3 +72,19 @@ def test_run_defaults(monkeypatch) -> None:
     assert config.gate_to_persons is True
     assert config.server_name == "web-cam-mask"
     assert captured["camera_fps"] == 60.0  # 60fps ストレッチの既定リクエスト
+    assert config.render_fps == 60.0  # render loop の既定 tick レート
+
+
+def test_run_render_fps_option(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr("web_cam_mask.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["--render-fps", "30"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.render_fps == 30.0

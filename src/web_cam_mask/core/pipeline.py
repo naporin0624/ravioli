@@ -2,8 +2,9 @@
 
 - capture スレッド: ブロッキング read 専任。最新フレームスロットを更新して notify。
 - seg スレッド: 最新フレームを自分のペースでセグメント(処理中に来たフレームは捨てる)。
-- render loop(メインスレッド): 新フレームを待って fx + publish。read を待たないので
-  上限は fx コスト — 60fps ストレッチの根拠。
+- render loop(メインスレッド): config.render_fps の固定 tick で駆動する。新フレームを
+  待たず、毎 tick 最新フレームを fx にかけて publish するので、time_sec 駆動の LFO/shatter
+  はカメラが遅くても/フレームが変わらなくても進み続ける — 60fps ストレッチの根拠。
 実行は常に無期限。KeyboardInterrupt が唯一の正常な対話的終了。
 """
 
@@ -14,17 +15,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol, assert_never
 
-import cv2
 import numpy as np
 import numpy.typing as npt
 from cv2.typing import MatLike
 
 from web_cam_mask.core.capture import (
     EndOfStream,
-    FrameReady,
+    FrameReadyBgr,
     FrameSource,
     ReadFailed,
-    read_frame,
+    read_frame_bgr,
 )
 from web_cam_mask.core.detection import dilate_mask
 from web_cam_mask.core.effects.polytrace import PolytraceParams, process_frame, working_size
@@ -34,9 +34,9 @@ from web_cam_mask.core.sink import FrameSink
 MAX_CONSECUTIVE_READ_FAILURES = 30
 FPS_REPORT_INTERVAL_S = 2.0
 SEG_IDLE_WAIT_S = 0.005
-RENDER_WAIT_TIMEOUT_S = 0.5
 WORKER_JOIN_TIMEOUT_S = 1.0
 DEFAULT_MASK_DILATE_PX = 2
+DEFAULT_RENDER_FPS = 60.0
 
 
 class SegmenterLike(Protocol):
@@ -52,6 +52,7 @@ class PipelineConfig:
     params: PolytraceParams = field(default_factory=PolytraceParams)
     gate_to_persons: bool = True
     mask_dilate_px: int = DEFAULT_MASK_DILATE_PX
+    render_fps: float = DEFAULT_RENDER_FPS
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def _capture_worker(state: _SharedState, source: FrameSource, stop: threading.Ev
     reason: CaptureStopReason | None = None
     try:
         while not stop.is_set():
-            frame_read = read_frame(source, frame_index=read_index)
+            frame_read = read_frame_bgr(source, frame_index=read_index)
             read_index += 1
             match frame_read:
                 case ReadFailed():
@@ -105,11 +106,10 @@ def _capture_worker(state: _SharedState, source: FrameSource, stop: threading.Ev
                 case EndOfStream():
                     reason = CaptureEnded()
                     break
-                case FrameReady(frame=frame_rgba):
+                case FrameReadyBgr(frame=frame_bgr):
                     failures = 0
                 case _ as unreachable:
                     assert_never(unreachable)
-            frame_bgr = cv2.cvtColor(frame_rgba, cv2.COLOR_RGBA2BGR)
             with state.cond:
                 state.latest_frame = frame_bgr
                 state.frame_seq += 1
@@ -163,11 +163,14 @@ def run_pipeline(
 ) -> int:
     """capture/seg/render の 3 スレッドパイプライン。
 
-    I/O は構築済みを受け取り、解放は呼び出し側の責務。
+    render はメインスレッドで config.render_fps の固定 tick により駆動する(capture の
+    到着を待たない)。I/O は構築済みを受け取り、解放は呼び出し側の責務。
     戻り値: 0 = 正常終了(EndOfStream / Ctrl+C)、1 = 異常(read 失敗連続 / seg 死亡)。
     """
     if config.gate_to_persons and segmenter is None:
         raise ValueError("gate_to_persons=True requires a segmenter")
+    if config.render_fps <= 0.0:
+        raise ValueError("render_fps must be positive")
 
     state = _SharedState()
     stop = threading.Event()
@@ -191,34 +194,39 @@ def run_pipeline(
     interval_frame_count = 0
     latest_triangle_count = 0
     exit_code = 0
-    last_rendered_seq = 0
+    interval = 1.0 / config.render_fps
+    next_tick = time.monotonic()
     capture_thread.start()
     if seg_thread is not None:
         seg_thread.start()
     try:
         while True:
+            now = time.monotonic()
+            wait_s = next_tick - now
+            if wait_s > 0:
+                with state.cond:
+                    # stop 系(seg 死亡/capture 停止)や新フレーム到着の notify で早く起き
+                    # うるが、tick 間隔自体は崩れない: 次の next_tick は起床時刻ではなく
+                    # 元の予定(next_tick + interval)から算出するので、早起きは「その時点
+                    # の最新状態を早めに描く」だけで済む。
+                    state.cond.wait(wait_s)
+            # 遅延時のスパイラル防止: 1 tick 分までしか「巻き戻し」を許さない。これがない
+            # と、一度 fx が重くて tick を大きく踏み外した場合、以降ずっと間隔ゼロで
+            # バーストし続けてしまう。
+            next_tick = max(next_tick + interval, time.monotonic() - interval)
             with state.cond:
-                state.cond.wait_for(
-                    lambda rendered=last_rendered_seq: (
-                        state.frame_seq != rendered
-                        or state.capture_stopped is not None
-                        or state.seg_failed
-                    ),
-                    timeout=RENDER_WAIT_TIMEOUT_S,
-                )
                 seg_failed = state.seg_failed
                 stopped = state.capture_stopped
                 frame = state.latest_frame
-                seq = state.frame_seq
                 mask = state.latest_mask
             if seg_failed:
                 # マスクアプリが検出死亡のまま流し続けるのは事故 — 即終了する
                 print("segmentation worker died; stopping")
                 exit_code = 1
                 break
-            if seq == last_rendered_seq:
-                if stopped is None:
-                    continue  # wait timeout — まだ何も来ていない
+            if stopped is not None:
+                # capture が尽きた/落ちた時点で直ちに終了する(最終フレームの描き切りは
+                # しない — tick は常に最新フレームを描いているので取りこぼしはない)。
                 match stopped:
                     case CaptureEnded():
                         exit_code = 0
@@ -229,20 +237,9 @@ def run_pipeline(
                         assert_never(unreachable)
                 break
             if frame is None or not should_publish(config.gate_to_persons, mask):
-                # Warm-up hold: this frame is newer than last_rendered_seq but has no
-                # mask yet. Do NOT advance last_rendered_seq — otherwise the very last
-                # frame before capture stops would be marked "seen" without ever being
-                # published, and no future frame would arrive to trigger a retry.
-                # The short wait covers both phases of warm-up: while a pending frame
-                # is unpublishable the wait_for predicate above stays true (frame_seq
-                # already differs; after capture stops, capture_stopped too), so
-                # wait_for returns instantly and this loop would otherwise busy-spin
-                # at full CPU — right when the segmenter runs its slowest first
-                # inference. Seg's notify_all on mask arrival wakes it early.
-                with state.cond:
-                    state.cond.wait(SEG_IDLE_WAIT_S)
+                # Warm-up hold: まだ描画できるフレーム/マスクが揃っていない。次の tick
+                # まで cond.wait 経由で待つので busy-spin にはならない。
                 continue
-            last_rendered_seq = seq
             t0 = time.perf_counter()
             out, latest_triangle_count = process_frame(
                 frame,

@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import numpy.typing as npt
 import pytest
@@ -87,20 +89,56 @@ def _source(count: int) -> CameraSource:
     return CameraSource(capture=FakeCaptureDevice(_frames(count), opened_after_exhausted=False))
 
 
+class PacedCaptureDevice:
+    """A fake that sleeps inside `read()`, so capture is much slower than a fast tick.
+
+    Used to prove the render loop is decoupled from the capture rate: with the source
+    alive for ~len(frames) * delay_s seconds, a much faster render_fps should still
+    re-render the latest (unchanged) frame on every tick, producing far more publishes
+    than frames supplied.
+    """
+
+    def __init__(self, frames: list[np.ndarray], delay_s: float) -> None:
+        self._frames = frames
+        self._delay_s = delay_s
+        self._index = 0
+
+    def read(self) -> tuple[bool, np.ndarray]:
+        time.sleep(self._delay_s)
+        if self._index >= len(self._frames):
+            return False, np.zeros((1, 1, 3), dtype=np.uint8)
+        frame = self._frames[self._index]
+        self._index += 1
+        return True, frame
+
+    def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture's method name
+        return self._index < len(self._frames)
+
+    def release(self) -> None:
+        pass
+
+
 class TestRunPipeline:
     def test_ungated_publishes_and_exits_zero_on_end_of_stream(self) -> None:
         sink = RecordingSink()
+        # tick 駆動では capture 停止を検知した時点で drain なしに即終了するため、遅延なしの
+        # FakeCaptureDevice だと capture が最初の render tick より先に全フレームを読み切り
+        # 1 枚も publish されないまま抜けうる(実カメラの read() はセンサーレートでブロック
+        # するので非現実的な競合)。数 tick 分は生きているようわずかな遅延を入れる。
+        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.01))
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
-        code = run_pipeline(config, _source(5), sink, segmenter=None)
+        code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
-        # capture と render は非同期(latest-wins)なので全フレーム描画は保証されない
-        assert 1 <= len(sink.published) <= 5
+        # render は tick 駆動(config.render_fps)で capture とは非同期: 同じ最新フレーム
+        # を毎 tick 再描画しうるので、供給フレーム数を超えて publish されてもよい。
+        assert len(sink.published) >= 1
 
     def test_gated_publishes_after_first_mask(self) -> None:
         sink = RecordingSink()
         seg = InstantSegmenter()
+        source = CameraSource(capture=PacedCaptureDevice(_frames(50), delay_s=0.005))
         config = PipelineConfig(camera_index=0, gate_to_persons=True)
-        code = run_pipeline(config, _source(50), sink, seg)
+        code = run_pipeline(config, source, sink, seg)
         assert code == 0
         assert len(sink.published) >= 1
         assert 1 <= seg.calls <= 50  # latest-wins: フレーム毎に呼ばれるとは限らない
@@ -133,8 +171,14 @@ class TestRunPipeline:
         # report_interval_s=0.0 なら最初のフレーム以降ほぼ毎フレーム報告が発火する。
         monkeypatch.setattr(pipeline_module, "FPS_REPORT_INTERVAL_S", 0.0)
         sink = RecordingSink()
+        # tick 駆動では capture 停止を検知した時点で即終了する(drain なし)ので、
+        # 遅延なしの FakeCaptureDevice だと capture が render loop の最初の tick より先に
+        # 20 フレーム全部を読み切って終わってしまい、1 枚も publish されないまま抜けうる。
+        # 実カメラの read() はセンサーレートでブロックするので、これは非現実的な競合。
+        # 数 tick 分は capture が生きているようにわずかな遅延を入れる。
+        source = CameraSource(capture=PacedCaptureDevice(_frames(20), delay_s=0.01))
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
-        code = run_pipeline(config, _source(20), sink, segmenter=None)
+        code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
         lines = capsys.readouterr().out.splitlines()
         periodic_lines = [line for line in lines if line.startswith("fps=") and "tris=" in line]
@@ -163,3 +207,23 @@ class TestRunPipeline:
         code = run_pipeline(config, source, RecordingSink(), None)
         assert code == 1
         assert "capture worker crashed" in capsys.readouterr().out
+
+    def test_render_loop_decouples_from_capture_rate(self) -> None:
+        # デカップリング証明: capture は 1 read = 0.02s のペース(5 フレーム供給で
+        # 生存 ~0.1s)。render_fps=200(interval=0.005s)なら、その間に同じ最新フレームを
+        # 繰り返し再描画して 200Hz * 0.1s ≈ 20 publish 相当になるはず — 5 フレームという
+        # 供給数を大きく超える publish は「render が capture 到着を待っていない」証拠。
+        sink = RecordingSink()
+        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.02))
+        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=200.0)
+
+        code = run_pipeline(config, source, sink, segmenter=None)
+
+        assert code == 0
+        assert len(sink.published) > 5
+
+    def test_invalid_render_fps_raises_value_error(self) -> None:
+        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=0.0)
+
+        with pytest.raises(ValueError):
+            run_pipeline(config, _source(1), RecordingSink(), None)
