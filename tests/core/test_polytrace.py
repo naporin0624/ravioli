@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from web_cam_mask.core.effects.polytrace import (
+    FILL_QUANTIZE_LEVELS,
     FLOATS_PER_VERTEX,
     PALETTE_BGR,
     Mode,
@@ -14,8 +15,10 @@ from web_cam_mask.core.effects.polytrace import (
     build_soup,
     compute_thresholds,
     fill_color,
+    fill_color_quantized,
     gate_field,
     process_frame,
+    quantize_seed,
     render_soup,
     seed_of,
     to_luminance,
@@ -78,6 +81,49 @@ class TestColors:
     def test_video_color_scales_sample(self) -> None:
         assert video_color((100, 200, 50), seed=1.0) == (100, 200, 50)
         assert video_color((100, 200, 50), seed=0.0) == (70, 140, 35)
+
+
+class TestQuantizeSeed:
+    def test_bounded_to_unit_range(self) -> None:
+        for seed in (0.0, 0.25, 0.5, 0.75, 0.999):
+            assert 0.0 <= quantize_seed(seed) < 1.0
+
+    def test_nearby_seeds_in_same_level_collapse_to_same_value(self) -> None:
+        # 同じ 1/16 バケット内の seed は同じ代表値に丸められる
+        assert quantize_seed(0.10) == quantize_seed(0.12)
+
+    def test_far_seeds_land_in_different_levels(self) -> None:
+        assert quantize_seed(0.05) != quantize_seed(0.95)
+
+
+class TestFillColorQuantized:
+    def test_takes_at_most_sixteen_distinct_levels(self) -> None:
+        # fillPoly/polylines のグループ化根拠: 同一 band 内の量子化色は
+        # FILL_QUANTIZE_LEVELS 段階を超えない
+        colors = {fill_color_quantized(band=3, seed=s) for s in np.linspace(0.0, 0.999, 500)}
+        assert len(colors) <= FILL_QUANTIZE_LEVELS
+
+    def test_hue_ratio_matches_unquantized_palette(self) -> None:
+        # 量子化は明度(_scale_color の factor)だけを丸め、band の色相(BGR 比率)は
+        # 変えない — 色味維持のステークホルダー決定を壊さないことの単体テスト
+        band = 4
+        base = PALETTE_BGR[band]
+        for seed in (0.05, 0.4, 0.65, 0.95):
+            color = fill_color_quantized(band, seed)
+            factors = [c / b for c, b in zip(color, base, strict=True) if b != 0]
+            assert max(factors) - min(factors) < 0.02  # int() 丸め誤差のみ許容
+
+    def test_equals_fill_color_at_quantized_seed(self) -> None:
+        seed = 0.42
+        assert fill_color_quantized(band=2, seed=seed) == fill_color(2, quantize_seed(seed))
+
+
+class TestVideoColorNotQuantized:
+    def test_video_color_keeps_continuous_seed_resolution(self) -> None:
+        # video モードの重心色は量子化の対象外(色味維持の決定) — 16 段階を
+        # はるかに超える distinct 値が出ることで「量子化していない」ことを示す
+        colors = {video_color((100, 150, 200), seed=s) for s in np.linspace(0.0, 0.999, 200)}
+        assert len(colors) > FILL_QUANTIZE_LEVELS
 
 
 class TestToLuminance:

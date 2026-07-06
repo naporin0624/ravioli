@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 from typing import assert_never
 
 import cv2
@@ -70,6 +72,26 @@ def fill_color(band: int, seed: float) -> ColorBGR:
 
 def video_color(sample_bgr: ColorBGR, seed: float) -> ColorBGR:
     return _scale_color(sample_bgr, VIDEO_BRIGHTNESS_BASE + VIDEO_BRIGHTNESS_SPAN * seed)
+
+
+FILL_QUANTIZE_LEVELS = 16
+
+
+def quantize_seed(seed: float) -> float:
+    """0.0–1.0 の連続 seed を `FILL_QUANTIZE_LEVELS` 段階の代表値に丸める。
+
+    fill/wire 専用: 同じレベルの三角形は同色になるため、render_soup が
+    band × レベルごとにグループ化して cv2.fillPoly/polylines の呼び出し回数を
+    減らせる(プロファイルで支配的だった fillPoly per-triangle ループの対策)。
+    video モードの重心色(video_color)はこの丸めの対象外 — 色味維持のステーク
+    ホルダー決定により連続 seed のまま使う。
+    """
+    level = min(FILL_QUANTIZE_LEVELS - 1, math.floor(seed * FILL_QUANTIZE_LEVELS))
+    return (level + 0.5) / FILL_QUANTIZE_LEVELS
+
+
+def fill_color_quantized(band: int, seed: float) -> ColorBGR:
+    return fill_color(band, quantize_seed(seed))
 
 
 def to_luminance(bgr: MatLike) -> npt.NDArray[np.uint8]:
@@ -225,6 +247,60 @@ def _triangle_color(
             assert_never(unreachable)
 
 
+def _fill_group(canvas: MatLike, polys: list[npt.NDArray[np.int32]], color: ColorBGR) -> None:
+    cv2.fillPoly(canvas, polys, color, cv2.LINE_AA)
+
+
+def _wire_group(canvas: MatLike, polys: list[npt.NDArray[np.int32]], color: ColorBGR) -> None:
+    cv2.polylines(canvas, polys, True, color, WIRE_THICKNESS_PX, cv2.LINE_AA)
+
+
+def _render_soup_grouped(
+    canvas: MatLike,
+    tris: npt.NDArray[np.float32],
+    points: npt.NDArray[np.int32],
+    draw_group: Callable[[MatLike, list[npt.NDArray[np.int32]], ColorBGR], None],
+) -> None:
+    """fill/wire 用: band × 量子化 seed でグループ化し、同色の三角形をまとめて 1 回で描く。
+
+    per-triangle で fillPoly/polylines を呼ぶより Python 側の呼び出し回数を
+    大きく減らせる(プロファイルで render_soup が支配的段階の一つだったため)。
+    """
+    bands = tris[:, 0, 5].astype(np.int32)
+    seeds = tris[:, 0, 4]
+    groups: dict[tuple[int, float], list[npt.NDArray[np.int32]]] = {}
+    for t in range(len(tris)):
+        band = int(bands[t])
+        level_seed = quantize_seed(float(seeds[t]))
+        groups.setdefault((band, level_seed), []).append(points[t])
+    for (band, level_seed), polys in groups.items():
+        color = fill_color_quantized(band, level_seed)
+        draw_group(canvas, polys, color)
+
+
+def _render_soup_video(
+    canvas: MatLike,
+    tris: npt.NDArray[np.float32],
+    points: npt.NDArray[np.int32],
+    scale: npt.NDArray[np.float32],
+    source_bgr: MatLike,
+    height: int,
+    width: int,
+) -> None:
+    """video 用: 重心の実ピクセル色を使うため band/seed では同色にならず per-triangle のまま。"""
+    centroids = np.clip(
+        (tris[:, 0, 2:4] * scale).astype(np.int32),
+        0,
+        np.array([width - 1, height - 1]),
+    )
+    for t in range(len(tris)):
+        band = int(tris[t, 0, 5])
+        seed = float(tris[t, 0, 4])
+        centroid_px = (int(centroids[t, 0]), int(centroids[t, 1]))
+        color = _triangle_color(Mode.VIDEO, band, seed, centroid_px, source_bgr)
+        cv2.fillPoly(canvas, [points[t]], color, cv2.LINE_AA)
+
+
 def render_soup(
     canvas: MatLike,
     soup: npt.NDArray[np.float32],
@@ -237,23 +313,15 @@ def render_soup(
     tris = soup.reshape(-1, 3, FLOATS_PER_VERTEX)
     scale = np.array([width, height], dtype=np.float32)
     points = (tris[:, :, 0:2] * scale).astype(np.int32)  # (T, 3, 2) 出力解像度 px
-    centroids = np.clip(
-        (tris[:, 0, 2:4] * scale).astype(np.int32),
-        0,
-        np.array([width - 1, height - 1]),
-    )
-    for t in range(len(tris)):
-        band = int(tris[t, 0, 5])
-        seed = float(tris[t, 0, 4])
-        centroid_px = (int(centroids[t, 0]), int(centroids[t, 1]))
-        color = _triangle_color(mode, band, seed, centroid_px, source_bgr)
-        match mode:
-            case Mode.WIRE:
-                cv2.polylines(canvas, [points[t]], True, color, WIRE_THICKNESS_PX, cv2.LINE_AA)
-            case Mode.FILL | Mode.VIDEO:
-                cv2.fillPoly(canvas, [points[t]], color, cv2.LINE_AA)
-            case _ as unreachable:
-                assert_never(unreachable)
+    match mode:
+        case Mode.WIRE:
+            _render_soup_grouped(canvas, tris, points, _wire_group)
+        case Mode.FILL:
+            _render_soup_grouped(canvas, tris, points, _fill_group)
+        case Mode.VIDEO:
+            _render_soup_video(canvas, tris, points, scale, source_bgr, height, width)
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def gate_field(
@@ -265,6 +333,18 @@ def gate_field(
 
 
 COLOR_FILL_BGR: ColorBGR = (10, 10, 10)  # #0a0a0a — PoC4 と同じ不透明センサーフィル
+
+
+@lru_cache(maxsize=4)
+def _fill_canvas(height: int, width: int) -> MatLike:
+    """`COLOR_FILL_BGR` で塗り潰した cv2.copyTo 用の src イメージをキャッシュする。
+
+    `canvas[mask > 0] = COLOR_FILL_BGR` の boolean fancy-index 代入はスカラー
+    ループになり 1080p で 22ms 前後かかっていた(プロファイル実測)。同じ
+    (height, width) が毎フレーム繰り返されるフレームサイズ固定のストリームでは、
+    定数塗り潰し画像を使い回す cv2.copyTo が同じ結果をほぼ無視できるコストで出す。
+    """
+    return np.full((height, width, 3), COLOR_FILL_BGR, dtype=np.uint8)
 
 DEFAULT_BANDS = 8
 DEFAULT_SPREAD = 1.0
@@ -309,7 +389,11 @@ def process_frame(
     """
     frame_h, frame_w = frame_bgr.shape[:2]
     work_w, work_h = working_size(frame_w, frame_h, params.working_width)
-    small = cv2.resize(frame_bgr, (work_w, work_h), interpolation=cv2.INTER_AREA)
+    # INTER_AREA は 1080p→ww120 のような大幅縮小で遅い実装経路に入る(実測 8ms 前後)。
+    # フォールバック: INTER_LINEAR に切り替え(プロファイルで GO 施策後も 14ms を
+    # 割り切れなかったため)。輝度バンド輪郭の下地に使うだけで見た目の劣化は
+    # 無視できる(preview で目視確認済み)。
+    small = cv2.resize(frame_bgr, (work_w, work_h), interpolation=cv2.INTER_LINEAR)
     field = to_luminance(small)
     if person_mask_work is not None:
         field = gate_field(field, person_mask_work)
@@ -327,6 +411,6 @@ def process_frame(
         mask_full = cv2.resize(
             person_mask_work, (frame_w, frame_h), interpolation=cv2.INTER_NEAREST
         )
-        canvas[mask_full > 0] = COLOR_FILL_BGR
+        cv2.copyTo(_fill_canvas(frame_h, frame_w), mask_full, canvas)
     render_soup(canvas, soup, params.mode, frame_bgr)
     return canvas, triangle_count
