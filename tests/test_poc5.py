@@ -7,6 +7,7 @@ from poc5_polytrace import (
     PALETTE_BGR,
     Mode,
     PolygonWithHoles,
+    PolytraceParams,
     apply_shatter,
     band_polygons,
     build_soup,
@@ -14,11 +15,13 @@ from poc5_polytrace import (
     compute_thresholds,
     fill_color,
     gate_field,
+    process_frame,
     render_soup,
     seed_of,
     to_luminance,
     triangulate_band,
     video_color,
+    working_size,
 )
 
 
@@ -293,3 +296,44 @@ class TestGateField:
         gated = gate_field(field, mask)
         assert int(gated[0, 0]) == 0
         assert int(gated[2, 2]) == 200
+
+
+class TestWorkingSize:
+    def test_derives_height_from_aspect(self) -> None:
+        assert working_size(1280, 720, 320) == (320, 180)
+
+    def test_rounds_height(self) -> None:
+        assert working_size(1880, 1253, 320) == (320, 213)
+
+
+def _person_like_frame() -> np.ndarray:
+    # 暗い背景に明るい縦長領域(人物の代役)
+    frame = np.full((90, 160, 3), 20, dtype=np.uint8)
+    frame[10:80, 60:100] = (180, 190, 200)
+    return frame
+
+
+class TestProcessFrame:
+    def test_gated_output_covers_person_region(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL, gate_to_persons=True)
+        work_w, work_h = working_size(160, 90, params.working_width)
+        mask = np.zeros((work_h, work_w), dtype=np.uint8)
+        # 人物領域(フレーム比率と同じ場所)をマスクに設定
+        mask[
+            int(10 / 90 * work_h) : int(80 / 90 * work_h),
+            int(60 / 160 * work_w) : int(100 / 160 * work_w),
+        ] = 255
+        out = process_frame(frame, params, person_mask_work=mask, time_sec=0.0)
+        # 人物中央の画素は元の色(180,190,200)から変わっている(フィル or シャード)
+        assert not np.array_equal(out[45, 80], frame[45, 80])
+        # 背景は素通し
+        np.testing.assert_array_equal(out[5, 5], frame[5, 5])
+
+    def test_ungated_output_has_black_background(self) -> None:
+        frame = _person_like_frame()
+        params = PolytraceParams(mode=Mode.FILL, gate_to_persons=False)
+        out = process_frame(frame, params, person_mask_work=None, time_sec=0.0)
+        assert out.shape == frame.shape
+        # 暗部(バンドしきい値未満)はシャードが無く黒
+        assert int(out[5, 5].sum()) == 0

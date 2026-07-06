@@ -6,9 +6,12 @@ CPU パイプライン: 輝度化 → しきい値バンド → 輪郭+入れ子
 
 from __future__ import annotations
 
+import argparse
 import math
+import sys
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import assert_never
 
 import cv2
@@ -302,3 +305,131 @@ class PersonSegmenter:
         raw_np = raw.cpu().numpy() if isinstance(raw, torch.Tensor) else raw
         masks = raw_np.astype(np.float32)
         return combine_person_masks(masks, out_size)
+
+
+COLOR_FILL_BGR: ColorBGR = (10, 10, 10)  # #0a0a0a — PoC4 と同じ不透明センサーフィル
+
+DEFAULT_BANDS = 8
+DEFAULT_SPREAD = 1.0
+DEFAULT_LFO_RATE = 0.98  # Genovese の採用値
+DEFAULT_LFO_DEPTH = 0.21  # Genovese の採用値
+DEFAULT_TOLERANCE = 2.0
+DEFAULT_WORKING_WIDTH = 320
+
+
+@dataclass(frozen=True)
+class PolytraceParams:
+    bands: int = DEFAULT_BANDS
+    spread: float = DEFAULT_SPREAD
+    lfo_rate: float = DEFAULT_LFO_RATE
+    lfo_depth: float = DEFAULT_LFO_DEPTH
+    tolerance: float = DEFAULT_TOLERANCE
+    mode: Mode = Mode.FILL
+    working_width: int = DEFAULT_WORKING_WIDTH
+    gate_to_persons: bool = True
+    explode: float = 0.0
+    rotate: float = 0.0
+    jitter: float = 0.0
+
+
+def working_size(frame_w: int, frame_h: int, working_width: int) -> tuple[int, int]:
+    return working_width, round(working_width * frame_h / frame_w)
+
+
+def process_frame(
+    frame_bgr: MatLike,
+    params: PolytraceParams,
+    person_mask_work: npt.NDArray[np.uint8] | None,
+    time_sec: float,
+) -> MatLike:
+    frame_h, frame_w = frame_bgr.shape[:2]
+    work_w, work_h = working_size(frame_w, frame_h, params.working_width)
+    small = cv2.resize(frame_bgr, (work_w, work_h), interpolation=cv2.INTER_AREA)
+    field = to_luminance(small)
+    if person_mask_work is not None:
+        field = gate_field(field, person_mask_work)
+    thresholds = compute_thresholds(
+        params.bands, params.spread, params.lfo_rate, params.lfo_depth, time_sec
+    )
+    soup = build_soup(field, thresholds, params.tolerance)
+    soup = apply_shatter(soup, time_sec, params.explode, params.rotate, params.jitter)
+
+    if person_mask_work is None:
+        canvas = np.zeros_like(frame_bgr)
+    else:
+        canvas = frame_bgr.copy()
+        mask_full = cv2.resize(
+            person_mask_work, (frame_w, frame_h), interpolation=cv2.INTER_NEAREST
+        )
+        canvas[mask_full > 0] = COLOR_FILL_BGR
+    render_soup(canvas, soup, params.mode, frame_bgr)
+    return canvas
+
+
+def _parse_mode(value: str) -> Mode:
+    return Mode(value)
+
+
+def _run_preview(args: argparse.Namespace) -> int:
+    frame = cv2.imread(args.image)
+    if frame is None:
+        print(f"failed to read image: {args.image}", file=sys.stderr)
+        return 1
+    params = PolytraceParams(
+        bands=args.bands,
+        spread=args.spread,
+        lfo_rate=0.0,  # 静止画は時間依存を切って再現性を持たせる
+        lfo_depth=0.0,
+        tolerance=args.tolerance,
+        mode=_parse_mode(args.mode),
+        working_width=args.working_width,
+        gate_to_persons=args.gate,
+        explode=args.explode,
+        rotate=args.rotate,
+        jitter=args.jitter,
+    )
+    mask: npt.NDArray[np.uint8] | None = None
+    if args.gate:
+        frame_h, frame_w = frame.shape[:2]
+        segmenter = PersonSegmenter()
+        mask = segmenter.person_mask(frame, working_size(frame_w, frame_h, params.working_width))
+    out = process_frame(frame, params, mask, time_sec=args.time)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(args.out, out)
+    print(f"wrote {args.out}")
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="PoC 5: PolyTrace FX")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    preview = sub.add_parser("preview", help="静止画にエフェクトを適用して書き出す")
+    preview.add_argument("--image", required=True)
+    preview.add_argument("--out", required=True)
+    preview.add_argument("--mode", choices=[m.value for m in Mode], default=Mode.FILL.value)
+    preview.add_argument("--bands", type=int, default=DEFAULT_BANDS)
+    preview.add_argument("--spread", type=float, default=DEFAULT_SPREAD)
+    preview.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE)
+    preview.add_argument("--working-width", type=int, default=DEFAULT_WORKING_WIDTH)
+    preview.add_argument("--time", type=float, default=0.0, help="shatter 用の時刻(秒)")
+    preview.add_argument("--explode", type=float, default=0.0)
+    preview.add_argument("--rotate", type=float, default=0.0)
+    preview.add_argument("--jitter", type=float, default=0.0)
+    gate = preview.add_mutually_exclusive_group()
+    gate.add_argument("--gate", dest="gate", action="store_true", default=True)
+    gate.add_argument("--no-gate", dest="gate", action="store_false")
+    preview.set_defaults(func=_run_preview)
+    return parser
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
+    result = args.func(args)
+    if not isinstance(result, int):
+        return 1
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())
