@@ -14,6 +14,7 @@ from ravioli.core.capture import (
     WebcamInfoNamed,
     WebcamInfoProbed,
     _avf_records_to_webcam_infos,
+    _dshow_names_to_webcam_infos,
     format_webcam_line,
     open_camera,
     read_frame,
@@ -220,6 +221,37 @@ class TestAvfRecordsToWebcamInfos:
             "MacBook Proのカメラ",
             "OBS Virtual Camera",
             "‎napochaaanのカメラ",
+        ]
+
+
+class TestDshowNamesToWebcamInfos:
+    def test_empty_list_returns_empty_list(self) -> None:
+        assert _dshow_names_to_webcam_infos([]) == []
+
+    def test_single_name_gets_index_zero(self) -> None:
+        result = _dshow_names_to_webcam_infos(["OBS Virtual Camera"])
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="DSHOW", name="OBS Virtual Camera")
+        ]
+
+    def test_order_is_preserved_not_sorted(self) -> None:
+        # DirectShow's own enumeration order is the cv2 CAP_DSHOW index order;
+        # sorting here would misalign names against indices.
+        result = _dshow_names_to_webcam_infos(["Zed", "Alpha"])
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="DSHOW", name="Zed"),
+            WebcamInfoNamed(index=1, backend="DSHOW", name="Alpha"),
+        ]
+
+    def test_three_names_get_sequential_indices_in_order(self) -> None:
+        result = _dshow_names_to_webcam_infos(["Cam A", "Cam B", "Cam C"])
+
+        assert result == [
+            WebcamInfoNamed(index=0, backend="DSHOW", name="Cam A"),
+            WebcamInfoNamed(index=1, backend="DSHOW", name="Cam B"),
+            WebcamInfoNamed(index=2, backend="DSHOW", name="Cam C"),
         ]
 
 
