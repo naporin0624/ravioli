@@ -12,13 +12,19 @@ from ravioli.core.capture import (
     FrameReadyBgr,
     ReadFailed,
     SyntheticSource,
+    SyphonServerInfo,
+    SyphonServerNotFound,
     SyphonSource,
     WebcamInfoNamed,
     WebcamInfoProbed,
     _avf_records_to_webcam_infos,
+    _descriptions_to_infos,
     _dshow_names_to_webcam_infos,
+    format_source_line,
     format_webcam_line,
+    list_syphon_servers,
     open_camera,
+    open_syphon_source,
     read_frame,
     read_frame_bgr,
     release_source,
@@ -422,3 +428,85 @@ class TestReleaseSyphonSource:
         release_source(SyphonSource(client=client, pump=FakeRunLoopPump()))
 
         assert client.stopped
+
+
+class FakeRawDescription:
+    """poc1 の RawServerDescription(.get(key)->object) に構造的に一致するフェイク生 dict。"""
+
+    def __init__(self, *, uuid: str, name: str, app_name: str) -> None:
+        self._data = {
+            "SyphonServerDescriptionUUIDKey": uuid,
+            "SyphonServerDescriptionNameKey": name,
+            "SyphonServerDescriptionAppNameKey": app_name,
+        }
+
+    def get(self, key: str) -> object:
+        return self._data.get(key)
+
+
+class TestDescriptionsToInfos:
+    def test_empty_returns_empty(self) -> None:
+        assert _descriptions_to_infos([]) == []
+
+    def test_maps_keys_with_sequential_indices(self) -> None:
+        raws = [
+            FakeRawDescription(uuid="u0", name="Main", app_name="OBS"),
+            FakeRawDescription(uuid="u1", name="Cam", app_name="gemelli"),
+        ]
+
+        result = _descriptions_to_infos(raws)
+
+        assert result == [
+            SyphonServerInfo(index=0, uuid="u0", name="Main", app_name="OBS"),
+            SyphonServerInfo(index=1, uuid="u1", name="Cam", app_name="gemelli"),
+        ]
+
+    def test_missing_key_becomes_empty_string(self) -> None:
+        class Bare:
+            def get(self, key: str) -> object:
+                return None
+
+        assert _descriptions_to_infos([Bare()]) == [
+            SyphonServerInfo(index=0, uuid="", name="", app_name="")
+        ]
+
+
+class TestFormatSourceLine:
+    def test_shows_index_app_and_name(self) -> None:
+        info = SyphonServerInfo(index=2, uuid="u", name="Main", app_name="OBS")
+        assert format_source_line(info) == "[2] OBS / Main"
+
+
+class TestListSyphonServers:
+    def test_maps_raw_descriptions_to_infos(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        raws = [FakeRawDescription(uuid="u0", name="Main", app_name="OBS")]
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: raws)
+
+        result = list_syphon_servers()
+
+        assert result == [SyphonServerInfo(index=0, uuid="u0", name="Main", app_name="OBS")]
+
+
+class TestOpenSyphonSource:
+    def test_not_found_when_no_matching_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: [])
+
+        assert open_syphon_source("nope") == SyphonServerNotFound(name="nope")
+
+    def test_first_match_builds_source(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        raws = [
+            FakeRawDescription(uuid="u0", name="Main", app_name="A"),
+            FakeRawDescription(uuid="u1", name="Main", app_name="B"),
+        ]
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: raws)
+        built: dict[str, object] = {}
+        monkeypatch.setattr(
+            "ravioli.core.capture._build_metal_client",
+            lambda raw: built.setdefault("raw", raw) or object(),
+        )
+        monkeypatch.setattr("ravioli.core.capture.make_run_loop_pump", lambda: FakeRunLoopPump())
+
+        result = open_syphon_source("Main")
+
+        assert isinstance(result, SyphonSource)
+        assert built["raw"] is raws[0]  # 先頭一致

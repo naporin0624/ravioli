@@ -2,6 +2,7 @@
 
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, assert_never
 
@@ -9,7 +10,7 @@ import cv2
 from cv2.typing import MatLike
 
 from ravioli.core.frames import BgraFrame, BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
-from ravioli.core.syphon_runtime import RunLoopPump
+from ravioli.core.syphon_runtime import RunLoopPump, make_run_loop_pump
 
 SYNTHETIC_FRAME_INTERVAL_S = 1.0 / 60.0
 
@@ -60,6 +61,107 @@ class SyphonSource:
 
 
 type FrameSource = CameraSource | SyntheticSource | SyphonSource
+
+
+@dataclass(frozen=True, kw_only=True)
+class SyphonServerInfo:
+    """発見された Syphon サーバー1件を、表示・選択に要る純粋フィールドだけに落としたもの。"""
+
+    index: int
+    uuid: str
+    name: str
+    app_name: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class SyphonServerNotFound:
+    name: str
+
+
+type SyphonOpenResult = SyphonSource | SyphonServerNotFound
+
+SERVER_DISCOVERY_INTERVAL_S = 0.05
+_UUID_KEY = "SyphonServerDescriptionUUIDKey"
+_NAME_KEY = "SyphonServerDescriptionNameKey"
+_APP_NAME_KEY = "SyphonServerDescriptionAppNameKey"
+
+
+class RawServerDescription(Protocol):
+    """発見結果の生 ObjC dict の、名前付けに使う `.get(key)` だけ（poc1 と同型）。"""
+
+    def get(self, key: str) -> object: ...
+
+
+def _description_string(raw: RawServerDescription, key: str) -> str:
+    value = raw.get(key)
+    return "" if value is None else str(value)
+
+
+def _descriptions_to_infos(raws: Sequence[RawServerDescription]) -> list[SyphonServerInfo]:
+    return [
+        SyphonServerInfo(
+            index=index,
+            uuid=_description_string(raw, _UUID_KEY),
+            name=_description_string(raw, _NAME_KEY),
+            app_name=_description_string(raw, _APP_NAME_KEY),
+        )
+        for index, raw in enumerate(raws)
+    ]
+
+
+def format_source_line(info: SyphonServerInfo) -> str:
+    return f"[{info.index}] {info.app_name} / {info.name}"
+
+
+def _raw_server_descriptions() -> list[RawServerDescription]:
+    """darwin 専用: 実行中 Syphon サーバーの生 ObjC description を返す。
+
+    syphon-python 0.1.1 の `.servers` は icon 無しサーバー(Python 製 publisher 等)で
+    KeyError になる(obs 30062)。private ObjC ブリッジを直接読んで回避する(poc1 と同じ)。
+    テストはこの関数を差し替えて syphon を触らずに検証する。
+    """
+    from syphon import SyphonServerDirectory  # pyright: ignore[reportMissingTypeStubs]
+
+    directory = SyphonServerDirectory()
+    directory.run_loop_interval = SERVER_DISCOVERY_INTERVAL_S
+    directory.update_run_loop()
+    raw_directory = directory._syphonServerDirectoryObjC.sharedDirectory()  # pyright: ignore[reportPrivateUsage, reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    servers: list[RawServerDescription] = list(raw_directory.servers())  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+    return servers
+
+
+def list_syphon_servers() -> list[SyphonServerInfo]:
+    return _descriptions_to_infos(_raw_server_descriptions())
+
+
+def _build_metal_client(raw: RawServerDescription) -> SyphonClientLike:
+    """darwin 専用: 生 description から SyphonMetalClient を組み立てる。テストは差し替える。
+
+    `.servers` KeyError を避けるため SyphonServerDescription を手組みする(icon=None、
+    raw=生 dict)。SyphonMetalClient は description.raw のみ参照する(client.py 実装確認済み)。
+    """
+    from syphon import (  # pyright: ignore[reportMissingTypeStubs]
+        SyphonMetalClient,
+        SyphonServerDescription,
+    )
+
+    description = SyphonServerDescription(
+        _description_string(raw, _UUID_KEY),
+        _description_string(raw, _NAME_KEY),
+        _description_string(raw, _APP_NAME_KEY),
+        None,  # icon: 受信では不要
+        raw,
+    )
+    client: SyphonClientLike = SyphonMetalClient(description)
+    return client
+
+
+def open_syphon_source(server_name: str) -> SyphonOpenResult:
+    raws = _raw_server_descriptions()
+    matches = [raw for raw in raws if _description_string(raw, _NAME_KEY) == server_name]
+    if len(matches) == 0:
+        return SyphonServerNotFound(name=server_name)
+    return SyphonSource(client=_build_metal_client(matches[0]), pump=make_run_loop_pump())
 
 
 @dataclass(frozen=True)
