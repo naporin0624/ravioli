@@ -4,129 +4,102 @@ import pytest
 from typer.testing import CliRunner
 
 from ravioli.cli import app
-from ravioli.core.capture import (
-    WebcamInfo,
-    WebcamInfoNamed,
-    WebcamInfoProbed,
-    format_webcam_line,
-)
+from ravioli.core.capture import SyphonServerInfo
 from ravioli.core.effects.polytrace import SeedSource
 from ravioli.core.pipeline import PipelineConfig
-from ravioli.webcam_select import (
-    CameraSelected,
-    NoWebcamsAvailable,
+from ravioli.source_select import (
+    NoSourcesAvailable,
     SelectionCancelled,
-    SelectionResult,
+    SourceSelected,
+    SourceSelectionResult,
     StdinNotInteractive,
-    WebcamPrompt,
 )
 
 runner = CliRunner()
 
 
-def test_web_cam_list_prints_found_cameras(monkeypatch) -> None:
-    fake_webcams = [
-        WebcamInfoNamed(index=0, backend="AVFOUNDATION", name="Logitech StreamCam"),
-        WebcamInfoNamed(index=1, backend="AVFOUNDATION", name="OBS Virtual Camera"),
+def test_source_list_prints_found_servers(monkeypatch) -> None:
+    servers = [
+        SyphonServerInfo(index=0, uuid="u0", name="Main", app_name="OBS"),
+        SyphonServerInfo(index=1, uuid="u1", name="Cam", app_name="gemelli"),
     ]
-    monkeypatch.setattr("ravioli.cli.list_webcams", lambda: fake_webcams)
+    monkeypatch.setattr("ravioli.cli.list_syphon_servers", lambda: servers)
 
-    result = runner.invoke(app, ["--web-cam-list"])
-
-    assert result.exit_code == 0
-    assert "[0] Logitech StreamCam" in result.output
-    assert "[1] OBS Virtual Camera" in result.output
-
-
-def test_web_cam_list_handles_no_cameras(monkeypatch) -> None:
-    monkeypatch.setattr("ravioli.cli.list_webcams", lambda: [])
-
-    result = runner.invoke(app, ["--web-cam-list"])
+    result = runner.invoke(app, ["--source-list"])
 
     assert result.exit_code == 0
-    assert "No webcams found." in result.output
+    assert "[0] OBS / Main" in result.output
+    assert "[1] gemelli / Cam" in result.output
 
 
-def test_format_webcam_line_named() -> None:
-    info = WebcamInfoNamed(index=2, backend="AVFOUNDATION", name="Logitech StreamCam")
+def test_source_list_handles_no_servers(monkeypatch) -> None:
+    monkeypatch.setattr("ravioli.cli.list_syphon_servers", lambda: [])
 
-    assert format_webcam_line(info) == "[2] Logitech StreamCam"
+    result = runner.invoke(app, ["--source-list"])
 
-
-def test_format_webcam_line_probed() -> None:
-    info = WebcamInfoProbed(index=2, backend="AVFOUNDATION")
-
-    assert format_webcam_line(info) == "[2] backend=AVFOUNDATION"
+    assert result.exit_code == 0
+    assert "No Syphon sources found." in result.output
 
 
 def test_run_invokes_pipeline_with_config(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
-        captured["camera_fps"] = camera_fps
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["2", "--mode", "fill", "--no-gate", "--camera-fps", "30"])
+    result = runner.invoke(app, ["Main", "--mode", "fill", "--no-gate"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
-    assert config.camera_index == 2
+    assert config.source_name == "Main"
     assert config.params.mode.value == "fill"
     assert config.gate_to_persons is False
-    assert captured["camera_fps"] == 30.0
 
 
 def test_run_defaults(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
-        captured["camera_fps"] = camera_fps
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0"])
+    result = runner.invoke(app, ["Main"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
-    assert config.camera_index == 0
+    assert config.source_name == "Main"
     assert config.gate_to_persons is True
     assert config.server_name == "ravioli"
-    assert captured["camera_fps"] == 60.0  # 60fps ストレッチの既定リクエスト
-    assert config.render_fps == 60.0  # render loop の既定 tick レート
+    assert config.render_fps == 60.0
 
 
 def test_run_render_fps_option(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0", "--render-fps", "30"])
+    result = runner.invoke(app, ["Main", "--render-fps", "30"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
     assert config.render_fps == 30.0
 
 
-def _fake_selection(result: SelectionResult) -> Callable[..., SelectionResult]:
-    def fake_select_webcam(
-        *,
-        stdin_is_tty: bool,
-        list_webcams_fn: Callable[[], list[WebcamInfo]],
-        prompt: WebcamPrompt,
-    ) -> SelectionResult:
+def _fake_selection(result: SourceSelectionResult) -> Callable[..., SourceSelectionResult]:
+    def fake_select_source(**kwargs: object) -> SourceSelectionResult:
         return result
 
-    return fake_select_webcam
+    return fake_select_source
 
 
 def test_no_args_non_tty_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ravioli.cli.select_webcam", _fake_selection(StdinNotInteractive()))
+    monkeypatch.setattr("ravioli.cli.select_source", _fake_selection(StdinNotInteractive()))
 
     result = runner.invoke(app, [])
 
@@ -134,17 +107,17 @@ def test_no_args_non_tty_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> No
     assert "stdin is not a terminal" in result.output
 
 
-def test_no_args_no_webcams_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ravioli.cli.select_webcam", _fake_selection(NoWebcamsAvailable()))
+def test_no_args_no_sources_exits_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ravioli.cli.select_source", _fake_selection(NoSourcesAvailable()))
 
     result = runner.invoke(app, [])
 
     assert result.exit_code == 1
-    assert "No webcams found." in result.output
+    assert "No Syphon sources found." in result.output
 
 
 def test_no_args_cancel_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ravioli.cli.select_webcam", _fake_selection(SelectionCancelled()))
+    monkeypatch.setattr("ravioli.cli.select_source", _fake_selection(SelectionCancelled()))
 
     result = runner.invoke(app, [])
 
@@ -152,48 +125,46 @@ def test_no_args_cancel_exits_130(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "cancelled" in result.output
 
 
-def test_no_args_selection_runs_pipeline_with_chosen_index(
+def test_no_args_selection_runs_pipeline_with_chosen_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    monkeypatch.setattr("ravioli.cli.select_webcam", _fake_selection(CameraSelected(index=1)))
+    monkeypatch.setattr("ravioli.cli.select_source", _fake_selection(SourceSelected(name="Cam")))
 
     result = runner.invoke(app, [])
 
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
-    assert config.camera_index == 1
+    assert config.source_name == "Cam"
 
 
-def test_explicit_camera_id_skips_interactive_selection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def must_not_be_called(**kwargs: object) -> SelectionResult:
-        raise AssertionError("select_webcam must not be called when camera_id is given")
+def test_explicit_source_skips_interactive_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def must_not_be_called(**kwargs: object) -> SourceSelectionResult:
+        raise AssertionError("select_source must not be called when source is given")
 
-    monkeypatch.setattr("ravioli.cli.select_webcam", must_not_be_called)
-    monkeypatch.setattr("ravioli.cli._run_headless", lambda config, camera_fps: 0)
+    monkeypatch.setattr("ravioli.cli.select_source", must_not_be_called)
+    monkeypatch.setattr("ravioli.cli._run_headless", lambda config: 0)
 
-    result = runner.invoke(app, ["2"])
+    result = runner.invoke(app, ["Main"])
 
     assert result.exit_code == 0
 
 
-def test_web_cam_list_skips_interactive_selection(monkeypatch: pytest.MonkeyPatch) -> None:
-    def must_not_be_called(**kwargs: object) -> SelectionResult:
-        raise AssertionError("select_webcam must not be called with --web-cam-list")
+def test_source_list_skips_interactive_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def must_not_be_called(**kwargs: object) -> SourceSelectionResult:
+        raise AssertionError("select_source must not be called with --source-list")
 
-    monkeypatch.setattr("ravioli.cli.select_webcam", must_not_be_called)
-    monkeypatch.setattr("ravioli.cli.list_webcams", lambda: [])
+    monkeypatch.setattr("ravioli.cli.select_source", must_not_be_called)
+    monkeypatch.setattr("ravioli.cli.list_syphon_servers", lambda: [])
 
-    result = runner.invoke(app, ["--web-cam-list"])
+    result = runner.invoke(app, ["--source-list"])
 
     assert result.exit_code == 0
 
@@ -201,12 +172,12 @@ def test_web_cam_list_skips_interactive_selection(monkeypatch: pytest.MonkeyPatc
 def test_rotate_option_reaches_pipeline_config(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, PipelineConfig] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0", "--rotate", "90"])
+    result = runner.invoke(app, ["Main", "--rotate", "90"])
     assert result.exit_code == 0
     assert captured["config"].rotation == 90
 
@@ -214,19 +185,19 @@ def test_rotate_option_reaches_pipeline_config(monkeypatch: pytest.MonkeyPatch) 
 def test_rotate_defaults_to_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, PipelineConfig] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0"])
+    result = runner.invoke(app, ["Main"])
     assert result.exit_code == 0
     assert captured["config"].rotation == 0
 
 
 def test_rotate_rejects_invalid_angle(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ravioli.cli._run_headless", lambda config, camera_fps: 0)
-    result = runner.invoke(app, ["0", "--rotate", "45"])
+    monkeypatch.setattr("ravioli.cli._run_headless", lambda config: 0)
+    result = runner.invoke(app, ["Main", "--rotate", "45"])
     assert result.exit_code == 2
     assert "45" in result.output
 
@@ -234,7 +205,7 @@ def test_rotate_rejects_invalid_angle(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_motion_params_reach_polytrace_params(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
@@ -242,7 +213,7 @@ def test_motion_params_reach_polytrace_params(monkeypatch) -> None:
     result = runner.invoke(
         app,
         [
-            "0",
+            "Main",
             "--lfo-rate",
             "0.5",
             "--lfo-depth",
@@ -265,12 +236,12 @@ def test_motion_params_reach_polytrace_params(monkeypatch) -> None:
 def test_motion_params_defaults_preserve_current_behavior(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0"])
+    result = runner.invoke(app, ["Main"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
@@ -281,20 +252,20 @@ def test_motion_params_defaults_preserve_current_behavior(monkeypatch) -> None:
 
 
 def test_smooth_out_of_range_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ravioli.cli._run_headless", lambda config, camera_fps: 0)
-    result = runner.invoke(app, ["0", "--smooth", "1.5"])
+    monkeypatch.setattr("ravioli.cli._run_headless", lambda config: 0)
+    result = runner.invoke(app, ["Main", "--smooth", "1.5"])
     assert result.exit_code == 2
 
 
 def test_seed_and_shade_reach_params(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0", "--seed", "42", "--shade", "0.5"])
+    result = runner.invoke(app, ["Main", "--seed", "42", "--shade", "0.5"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
@@ -305,12 +276,12 @@ def test_seed_and_shade_reach_params(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_seed_and_shade_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0"])
+    result = runner.invoke(app, ["Main"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
@@ -321,12 +292,12 @@ def test_seed_and_shade_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_seed_source_reaches_params(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0", "--seed-source", "position"])
+    result = runner.invoke(app, ["Main", "--seed-source", "position"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
@@ -336,12 +307,12 @@ def test_seed_source_reaches_params(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_seed_source_defaults_to_index(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_headless(config: PipelineConfig, camera_fps: float) -> int:
+    def fake_headless(config: PipelineConfig) -> int:
         captured["config"] = config
         return 0
 
     monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
-    result = runner.invoke(app, ["0"])
+    result = runner.invoke(app, ["Main"])
     assert result.exit_code == 0
     config = captured["config"]
     assert isinstance(config, PipelineConfig)

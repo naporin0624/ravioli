@@ -56,7 +56,7 @@ class SegmenterLike(Protocol):
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    camera_index: int
+    source_name: str = ""
     server_name: str = "ravioli"
     params: PolytraceParams = field(default_factory=PolytraceParams)
     gate_to_persons: bool = True

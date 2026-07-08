@@ -163,7 +163,7 @@ class TestRunPipeline:
         # 1 枚も publish されないまま抜けうる(実カメラの read() はセンサーレートでブロック
         # するので非現実的な競合)。数 tick 分は生きているようわずかな遅延を入れる。
         source = _source(5, delay_s=0.01)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        config = PipelineConfig(source_name="", gate_to_persons=False)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
         # render は tick 駆動(config.render_fps)で capture とは非同期: 同じ最新フレーム
@@ -174,20 +174,20 @@ class TestRunPipeline:
         sink = RecordingSink()
         seg = InstantSegmenter()
         source = _source(50, delay_s=0.005)
-        config = PipelineConfig(camera_index=0, gate_to_persons=True)
+        config = PipelineConfig(source_name="", gate_to_persons=True)
         code = run_pipeline(config, source, sink, seg)
         assert code == 0
         assert len(sink.published) >= 1
         assert 1 <= seg.calls <= 50  # latest-wins: フレーム毎に呼ばれるとは限らない
 
     def test_gated_requires_segmenter(self) -> None:
-        config = PipelineConfig(camera_index=0, gate_to_persons=True)
+        config = PipelineConfig(source_name="", gate_to_persons=True)
         with pytest.raises(ValueError):
             run_pipeline(config, _source(1), RecordingSink(), None)
 
     def test_seg_worker_death_exits_nonzero_and_publishes_nothing(self) -> None:
         sink = RecordingSink()
-        config = PipelineConfig(camera_index=0, gate_to_persons=True)
+        config = PipelineConfig(source_name="", gate_to_persons=True)
         # delay_s なしだと 300 フレームの capture が(cv2 変換込みでも)一瞬で尽きてしまい、
         # 初回フレームで即座に失敗する seg スレッドがスケジュールされる前に capture が
         # CaptureEnded に落ちて exit 0 になるレースがあった。capture を確実に生かしておく
@@ -207,7 +207,7 @@ class TestRunPipeline:
             return ReadFailed()
 
         monkeypatch.setattr(pipeline_module, "read_frame_bgr", _always_read_failed)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        config = PipelineConfig(source_name="", gate_to_persons=False)
         code = run_pipeline(config, _source(0), RecordingSink(), None)
         assert code == 1
         assert "too many consecutive read failures" in capsys.readouterr().out
@@ -226,7 +226,7 @@ class TestRunPipeline:
         # 実カメラの read() はセンサーレートでブロックするので、これは非現実的な競合。
         # 数 tick 分は capture が生きているようにわずかな遅延を入れる。
         source = _source(20, delay_s=0.01)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        config = PipelineConfig(source_name="", gate_to_persons=False)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
         lines = capsys.readouterr().out.splitlines()
@@ -242,7 +242,7 @@ class TestRunPipeline:
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         source = SyphonSource(client=ExplodingSyphonClient(), pump=FakeRunLoopPump())
-        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        config = PipelineConfig(source_name="", gate_to_persons=False)
         code = run_pipeline(config, source, RecordingSink(), None)
         assert code == 1
         assert "capture worker crashed" in capsys.readouterr().out
@@ -254,7 +254,7 @@ class TestRunPipeline:
         # 供給数を大きく超える publish は「render が capture 到着を待っていない」証拠。
         sink = RecordingSink()
         source = _source(5, delay_s=0.02)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=200.0)
+        config = PipelineConfig(source_name="", gate_to_persons=False, render_fps=200.0)
 
         code = run_pipeline(config, source, sink, segmenter=None)
 
@@ -269,7 +269,7 @@ class TestRunPipeline:
         # (実測: render-fps=30 指定で ~40fps)。
         sink = RecordingSink()
         source = _source(150, delay_s=0.005)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=20.0)
+        config = PipelineConfig(source_name="", gate_to_persons=False, render_fps=20.0)
 
         before = time.monotonic()
         code = run_pipeline(config, source, sink, segmenter=None)
@@ -286,7 +286,7 @@ class TestRunPipeline:
         assert len(sink.published) <= elapsed * 20.0 * 1.5 + 2
 
     def test_invalid_render_fps_raises_value_error(self) -> None:
-        config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=0.0)
+        config = PipelineConfig(source_name="", gate_to_persons=False, render_fps=0.0)
 
         with pytest.raises(ValueError):
             run_pipeline(config, _source(1), RecordingSink(), None)
@@ -294,7 +294,7 @@ class TestRunPipeline:
     def test_rotation_90_publishes_portrait_frames(self) -> None:
         sink = RecordingSink()
         source = _source(5, delay_s=0.01, width=64, height=36)
-        config = PipelineConfig(camera_index=0, gate_to_persons=False, rotation=90)
+        config = PipelineConfig(source_name="", gate_to_persons=False, rotation=90)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
         assert len(sink.published) >= 1
@@ -302,14 +302,14 @@ class TestRunPipeline:
         assert all(frame.shape[:2] == (64, 36) for frame in sink.published)
 
     def test_default_rotation_is_zero(self) -> None:
-        config = PipelineConfig(camera_index=0)
+        config = PipelineConfig(source_name="")
         assert config.rotation == 0
 
     def test_idle_polls_do_not_trigger_capture_failure(self) -> None:
         # idle が失敗カウントされるなら 30 未満で CaptureFailed になる。ここでは 50 回
         # idle させてから EndOfStream に落ちるので、正常終了 (exit 0) になるはず。
         source = SyphonSource(client=IdleThenEndClient(idle_polls=50), pump=FakeRunLoopPump())
-        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+        config = PipelineConfig(source_name="", gate_to_persons=False)
 
         exit_code = run_pipeline(config, source, RecordingSink(), segmenter=None)
 

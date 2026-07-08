@@ -1,19 +1,19 @@
-"""ravioli CLI: webcam listing and the headless mask pipeline."""
+"""ravioli CLI: Syphon source listing and the headless mask pipeline."""
 
 import sys
 from typing import Annotated, assert_never
 
-import cv2
 import typer
 
 from ravioli.core import (
-    CameraOpenFailed,
-    CameraSource,
     PersonSegmenter,
     PipelineConfig,
-    format_webcam_line,
-    list_webcams,
-    open_camera,
+    SyphonNotFound,
+    SyphonSource,
+    UnsupportedPlatform,
+    format_source_line,
+    list_syphon_servers,
+    open_syphon_source,
     release_source,
     run_pipeline,
 )
@@ -39,22 +39,20 @@ from ravioli.core.pipeline import DEFAULT_MASK_DILATE_PX, DEFAULT_RENDER_FPS
 from ravioli.core.sink import (
     SpoutSink,
     SyphonSink,
-    UnsupportedPlatform,
     create_sink,
 )
-from ravioli.webcam_select import (
-    CameraSelected,
-    NoWebcamsAvailable,
+from ravioli.source_select import (
+    NoSourcesAvailable,
     SelectionCancelled,
+    SourceSelected,
     StdinNotInteractive,
     questionary_prompt,
-    select_webcam,
+    select_source,
 )
 
 app = typer.Typer(add_completion=False)
 
 DEFAULT_SERVER_NAME = "ravioli"
-DEFAULT_CAMERA_FPS_REQUEST = 60.0  # ストレッチ目標。カメラ非対応なら黙って既定 fps
 
 
 def parse_rotation(value: int) -> Rotation:
@@ -66,35 +64,27 @@ def parse_rotation(value: int) -> Rotation:
             raise typer.BadParameter(f"{value} is not one of 0, 90, 180, 270")
 
 
-def _print_webcam_list() -> None:
-    webcams = list_webcams()
-    if not webcams:
-        typer.echo("No webcams found.")
+def _print_source_list() -> None:
+    servers = list_syphon_servers()
+    if len(servers) == 0:
+        typer.echo("No Syphon sources found.")
         return
-    for info in webcams:
-        typer.echo(format_webcam_line(info))
+    for info in servers:
+        typer.echo(format_source_line(info))
 
 
-def _log_actual_camera_fps(source: CameraSource, requested_fps: float) -> None:
-    """`CaptureDevice` Protocol に `get` は無いため、実 cv2.VideoCapture にのみ narrow してログ。"""
-    if isinstance(source.capture, cv2.VideoCapture):
-        actual_fps = source.capture.get(cv2.CAP_PROP_FPS)
-        typer.echo(f"camera fps: {actual_fps:.0f} (requested {requested_fps:.0f})")
-
-
-def _run_headless(config: PipelineConfig, camera_fps: float) -> int:
-    """実 I/O(カメラ / Syphon / YOLO)を構築して run_pipeline を回す。解放もここが持つ。"""
-    opened = open_camera(config.camera_index, fps_request=camera_fps)
+def _run_headless(config: PipelineConfig) -> int:
+    """実 I/O(Syphon 受信 / Syphon 送信 / YOLO)を構築して run_pipeline を回す。"""
+    opened = open_syphon_source(config.source_name)
     match opened:
-        case CameraOpenFailed(index=index):
-            typer.echo(f"failed to open camera {index}", err=True)
+        case SyphonNotFound(name=name):
+            typer.echo(f"Syphon source not found: {name}", err=True)
             return 1
-        case CameraSource() as source:
+        case SyphonSource() as source:
             pass
         case _ as unreachable:
             assert_never(unreachable)
     try:
-        _log_actual_camera_fps(source, camera_fps)
         sink_result = create_sink(config.server_name, platform=sys.platform)
         match sink_result:
             case UnsupportedPlatform(platform=platform):
@@ -115,9 +105,11 @@ def _run_headless(config: PipelineConfig, camera_fps: float) -> int:
 
 @app.command()
 def main(
-    camera_id: Annotated[int | None, typer.Argument(help="Index of the webcam to open.")] = None,
-    web_cam_list: Annotated[
-        bool, typer.Option("--web-cam-list", help="List available webcams and exit.")
+    source: Annotated[
+        str | None, typer.Argument(help="Name of the Syphon source to receive.")
+    ] = None,
+    source_list: Annotated[
+        bool, typer.Option("--source-list", help="List available Syphon sources and exit.")
     ] = False,
     mode: Annotated[Mode, typer.Option(help="Shard coloring: fill / wire / video.")] = DEFAULT_MODE,
     bands: Annotated[int, typer.Option(help="Luminance band count (1-8).")] = DEFAULT_BANDS,
@@ -161,9 +153,6 @@ def main(
         int, typer.Option(help="Mask dilation radius in working px (safety margin).")
     ] = DEFAULT_MASK_DILATE_PX,
     server_name: Annotated[str, typer.Option(help="Syphon server name.")] = DEFAULT_SERVER_NAME,
-    camera_fps: Annotated[
-        float, typer.Option(help="Requested camera fps (best effort).")
-    ] = DEFAULT_CAMERA_FPS_REQUEST,
     render_fps: Annotated[
         float,
         typer.Option(min=1.0, help="Fixed render-loop tick rate, decoupled from camera fps."),
@@ -173,36 +162,38 @@ def main(
         typer.Option(help="Clockwise camera rotation in degrees: 0, 90, 180, or 270."),
     ] = 0,
 ) -> None:
-    """Run the person-masking pipeline headless, publishing to Syphon until Ctrl+C."""
-    if web_cam_list:
-        _print_webcam_list()
+    """Run the person-masking pipeline headless, receiving from a Syphon source and
+    publishing to Syphon until Ctrl+C.
+    """
+    if source_list:
+        _print_source_list()
         return
-    if camera_id is None:
-        selection = select_webcam(
+    if source is None:
+        selection = select_source(
             stdin_is_tty=sys.stdin.isatty(),
-            list_webcams_fn=list_webcams,
+            list_servers_fn=list_syphon_servers,
             prompt=questionary_prompt,
         )
         match selection:
             case StdinNotInteractive():
                 typer.echo(
-                    "no camera_id given and stdin is not a terminal; "
-                    "pass a camera index (see --web-cam-list)",
+                    "no source given and stdin is not a terminal; "
+                    "pass a Syphon source name (see --source-list)",
                     err=True,
                 )
                 raise typer.Exit(code=1)
-            case NoWebcamsAvailable():
-                typer.echo("No webcams found.", err=True)
+            case NoSourcesAvailable():
+                typer.echo("No Syphon sources found.", err=True)
                 raise typer.Exit(code=1)
             case SelectionCancelled():
                 typer.echo("cancelled")
                 raise typer.Exit(code=130)
-            case CameraSelected(index=selected_index):
-                resolved_camera_index = selected_index
+            case SourceSelected(name=selected_name):
+                resolved_source_name = selected_name
             case _ as unreachable:
                 assert_never(unreachable)
     else:
-        resolved_camera_index = camera_id
+        resolved_source_name = source
     rotation = parse_rotation(rotate)
     params = PolytraceParams(
         bands=bands,
@@ -219,7 +210,7 @@ def main(
         shade=shade,
     )
     config = PipelineConfig(
-        camera_index=resolved_camera_index,
+        source_name=resolved_source_name,
         server_name=server_name,
         params=params,
         gate_to_persons=gate,
@@ -227,4 +218,4 @@ def main(
         render_fps=render_fps,
         rotation=rotation,
     )
-    raise typer.Exit(code=_run_headless(config, camera_fps))
+    raise typer.Exit(code=_run_headless(config))
