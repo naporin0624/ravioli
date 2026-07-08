@@ -21,6 +21,7 @@ from cv2.typing import MatLike
 
 from ravioli.core.capture import (
     EndOfStream,
+    FrameIdle,
     FrameReadyBgr,
     FrameSource,
     ReadFailed,
@@ -116,6 +117,9 @@ def _capture_worker(
                 case EndOfStream():
                     reason = CaptureEnded()
                     break
+                case FrameIdle():
+                    # Syphon 受信ソースがまだ新フレームを出していない — 失敗でも終了でもない。
+                    continue
                 case FrameReadyBgr(frame=frame_bgr):
                     failures = 0
                     # 回転はここ(検出より上流)で 1 回だけ。下流は回転を知らない。

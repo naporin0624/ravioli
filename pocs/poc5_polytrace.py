@@ -483,6 +483,7 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
     from ravioli.core import (
         EndOfStream,
         FpsMeter,
+        FrameIdle,
         FrameReady,
         ReadFailed,
         bgr_to_rgba,
@@ -520,6 +521,8 @@ def _run_live_loop(args: argparse.Namespace, source: CameraSource, sink: SyphonS
                     continue
                 case EndOfStream():
                     break
+                case FrameIdle():
+                    continue
                 case FrameReady(frame=frame_rgba):
                     failures = 0
                 case _ as unreachable:

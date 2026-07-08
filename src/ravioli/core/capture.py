@@ -8,7 +8,8 @@ from typing import Literal, Protocol, assert_never
 import cv2
 from cv2.typing import MatLike
 
-from ravioli.core.frames import BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
+from ravioli.core.frames import BgraFrame, BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
+from ravioli.core.syphon_runtime import RunLoopPump
 
 SYNTHETIC_FRAME_INTERVAL_S = 1.0 / 60.0
 
@@ -34,7 +35,31 @@ class SyntheticSource:
     height: int
 
 
-type FrameSource = CameraSource | SyntheticSource
+class SyphonClientLike(Protocol):
+    """The slice of syphon.SyphonMetalClient this module relies on (fakeable in tests).
+
+    is_valid / has_new_frame / new_frame_image はすべて @property、stop のみメソッド。
+    """
+
+    @property
+    def is_valid(self) -> bool: ...
+
+    @property
+    def has_new_frame(self) -> bool: ...
+
+    @property
+    def new_frame_image(self) -> object: ...
+
+    def stop(self) -> None: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class SyphonSource:
+    client: SyphonClientLike
+    pump: RunLoopPump
+
+
+type FrameSource = CameraSource | SyntheticSource | SyphonSource
 
 
 @dataclass(frozen=True)
@@ -234,8 +259,26 @@ class ReadFailed:
     pass
 
 
-type FrameRead = FrameReady | EndOfStream | ReadFailed
-type FrameReadBgr = FrameReadyBgr | EndOfStream | ReadFailed
+@dataclass(frozen=True)
+class FrameIdle:
+    """ソースは生きているが新フレームがまだ届いていない — 失敗ではない。"""
+
+
+type FrameRead = FrameReady | EndOfStream | ReadFailed | FrameIdle
+type FrameReadBgr = FrameReadyBgr | EndOfStream | ReadFailed | FrameIdle
+
+
+def _texture_to_bgra(texture: object) -> BgraFrame:
+    """MTLTexture を numpy に読み出す。Syphon の IOSurface 転送は受信側に BGRA を渡すので、
+    copy_mtl_texture_to_image の生バイト reshape 出力は実質 BGRA(PoC0 で pixelFormat=BGRA8Unorm
+    を確認)。実 syphon 変換はここでのみ遅延 import する。
+    """
+    from syphon.utils.numpy import (  # pyright: ignore[reportMissingTypeStubs]
+        copy_mtl_texture_to_image,
+    )
+
+    bgra: BgraFrame = copy_mtl_texture_to_image(texture)
+    return bgra
 
 
 def read_frame_bgr(source: FrameSource, frame_index: int) -> FrameReadBgr:
@@ -258,6 +301,16 @@ def read_frame_bgr(source: FrameSource, frame_index: int) -> FrameReadBgr:
             time.sleep(SYNTHETIC_FRAME_INTERVAL_S)
             rgba = synthetic_rgba_frame(width, height, frame_index)
             return FrameReadyBgr(frame=cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
+        case SyphonSource(client=client, pump=pump):
+            pump.update_run_loop()
+            if not client.is_valid:
+                return EndOfStream()
+            if not client.has_new_frame:
+                return FrameIdle()
+            bgra = _texture_to_bgra(client.new_frame_image)
+            bgr = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
+            # Metal readback は top-left 原点で numpy(bottom-left)に対し上下反転する。
+            return FrameReadyBgr(frame=cv2.flip(bgr, 0))
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -267,7 +320,7 @@ def read_frame(source: FrameSource, frame_index: int) -> FrameRead:
     match result:
         case FrameReadyBgr(frame=frame_bgr):
             return FrameReady(frame=bgr_to_rgba(frame_bgr))
-        case EndOfStream() | ReadFailed():
+        case EndOfStream() | ReadFailed() | FrameIdle():
             return result
         case _ as unreachable:
             assert_never(unreachable)
@@ -279,5 +332,7 @@ def release_source(source: FrameSource) -> None:
             capture.release()
         case SyntheticSource():
             pass
+        case SyphonSource(client=client):
+            client.stop()
         case _ as unreachable:
             assert_never(unreachable)
