@@ -1,33 +1,16 @@
-"""Frame sources: live camera capture and a synthetic test pattern, as a tagged union."""
+"""Frame sources: Syphon receive and a synthetic test pattern, as a tagged union."""
 
-import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol, assert_never
+from typing import Protocol, assert_never
 
 import cv2
-from cv2.typing import MatLike
 
 from ravioli.core.frames import BgraFrame, BgrFrame, RgbaFrame, bgr_to_rgba, synthetic_rgba_frame
 from ravioli.core.syphon_runtime import RunLoopPump, make_run_loop_pump
 
 SYNTHETIC_FRAME_INTERVAL_S = 1.0 / 60.0
-
-
-class CaptureDevice(Protocol):
-    """The slice of cv2.VideoCapture this module relies on (fakeable in tests)."""
-
-    def read(self) -> tuple[bool, MatLike]: ...
-
-    def isOpened(self) -> bool: ...  # noqa: N802 - mirrors cv2.VideoCapture's method name
-
-    def release(self) -> None: ...
-
-
-@dataclass(frozen=True)
-class CameraSource:
-    capture: CaptureDevice
 
 
 @dataclass(frozen=True)
@@ -60,7 +43,7 @@ class SyphonSource:
     pump: RunLoopPump
 
 
-type FrameSource = CameraSource | SyntheticSource | SyphonSource
+type FrameSource = SyntheticSource | SyphonSource
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -165,183 +148,6 @@ def open_syphon_source(server_name: str) -> SyphonOpenResult:
 
 
 @dataclass(frozen=True)
-class CameraOpenFailed:
-    index: int
-
-
-type CameraOpenResult = CameraSource | CameraOpenFailed
-
-
-def _capture_backend() -> int:
-    if sys.platform == "darwin":
-        # AVFoundation is the only camera backend macOS supports reliably.
-        return cv2.CAP_AVFOUNDATION
-    if sys.platform == "win32":
-        # list_webcams() names devices via pygrabber's DirectShow enumeration order;
-        # opening must use the same DSHOW backend for indices to line up with names.
-        return cv2.CAP_DSHOW
-    return cv2.CAP_ANY
-
-
-def open_camera(index: int, fps_request: float | None = None) -> CameraOpenResult:
-    backend = _capture_backend()
-    capture = cv2.VideoCapture(index, backend)
-    if not capture.isOpened():
-        capture.release()
-        return CameraOpenFailed(index=index)
-    if fps_request is not None:
-        # Best-effort: if the camera doesn't support the requested fps, it
-        # silently keeps its default rate.
-        capture.set(cv2.CAP_PROP_FPS, fps_request)
-    return CameraSource(capture=capture)
-
-
-MAX_PROBE_INDEX = 10
-AVFOUNDATION_BACKEND_NAME = "AVFOUNDATION"
-DSHOW_BACKEND_NAME = "DSHOW"
-
-
-@dataclass(frozen=True, kw_only=True)
-class WebcamInfoNamed:
-    """A webcam whose device name is known (macOS: read via AVFoundation, no camera opened)."""
-
-    kind: Literal["named"] = "named"
-    index: int
-    backend: str
-    name: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class WebcamInfoProbed:
-    """A webcam found by opening it with cv2.VideoCapture; no name is available this way."""
-
-    kind: Literal["probed"] = "probed"
-    index: int
-    backend: str
-
-
-type WebcamInfo = WebcamInfoNamed | WebcamInfoProbed
-
-
-def _probe_index(index: int, backend: int) -> WebcamInfoProbed | None:
-    capture = cv2.VideoCapture(index, backend)
-    try:
-        if not capture.isOpened():
-            return None
-        return WebcamInfoProbed(index=index, backend=capture.getBackendName())
-    finally:
-        capture.release()
-
-
-def _list_webcams_by_probe(max_index: int) -> list[WebcamInfo]:
-    backend = _capture_backend()
-    previous_log_level = cv2.utils.logging.getLogLevel()
-    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_SILENT)
-    try:
-        found: list[WebcamInfo] = []
-        for index in range(max_index):
-            info = _probe_index(index, backend)
-            if info is not None:
-                found.append(info)
-        return found
-    finally:
-        cv2.utils.logging.setLogLevel(previous_log_level)
-
-
-@dataclass(frozen=True)
-class AvfDeviceRecord:
-    """One AVCaptureDevice, reduced to the fields ordering/naming needs."""
-
-    unique_id: str
-    name: str
-
-
-def _avf_records_to_webcam_infos(records: list[AvfDeviceRecord]) -> list[WebcamInfoNamed]:
-    """Pure: mirrors OpenCV's AVFoundation backend index assignment exactly —
-    video devices concatenated with muxed devices, then sorted ascending by uniqueID.
-    """
-    ordered = sorted(records, key=lambda record: record.unique_id)
-    return [
-        WebcamInfoNamed(index=index, backend=AVFOUNDATION_BACKEND_NAME, name=record.name)
-        for index, record in enumerate(ordered)
-    ]
-
-
-def _avf_device_records() -> list[AvfDeviceRecord]:
-    """darwin-only adapter: reads real devices via pyobjc, no camera ever opened.
-
-    pyobjc has no type stubs, so this function is the sole place where its
-    untyped surface is touched; every value is converted to `str` (an NSString
-    bridge conversion) immediately, on the way into the typed `AvfDeviceRecord`.
-    """
-    # pyobjc frameworks expose symbols dynamically; pyright cannot see them statically.
-    from AVFoundation import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
-        AVCaptureDevice,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
-        AVMediaTypeMuxed,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
-        AVMediaTypeVideo,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownVariableType]
-    )
-
-    # noqa: E501 below - each line's pyright ignore must sit on the exact diagnostic
-    # line, so the rule-name list cannot be wrapped to stay under ruff's line-length.
-    video = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeVideo))  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
-    muxed = list(AVCaptureDevice.devicesWithMediaType_(AVMediaTypeMuxed))  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
-    return [
-        AvfDeviceRecord(
-            unique_id=str(device.uniqueID()),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
-            name=str(device.localizedName()),  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]  # noqa: E501
-        )
-        for device in video + muxed  # pyright: ignore[reportUnknownVariableType]
-    ]
-
-
-def _dshow_names_to_webcam_infos(names: list[str]) -> list[WebcamInfoNamed]:
-    """Pure: DirectShow's own enumeration order IS the cv2 CAP_DSHOW index order,
-    so names keep their given order — unlike AVFoundation, this is never sorted.
-    """
-    return [
-        WebcamInfoNamed(index=index, backend=DSHOW_BACKEND_NAME, name=name)
-        for index, name in enumerate(names)
-    ]
-
-
-def _dshow_device_names() -> list[str]:
-    """win32-only adapter: reads real devices via pygrabber, no camera ever opened.
-
-    pygrabber has no type stubs and is win32-only, so this function is the sole
-    place where its untyped surface is touched; every value is converted to
-    `str` immediately, on the way into the typed list.
-    """
-    # pygrabber wraps DirectShow's COM interfaces; pyright cannot see them statically,
-    # and the package is absent on non-win32 platforms entirely.
-    from pygrabber.dshow_graph import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
-        FilterGraph,  # pyright: ignore[reportUnknownVariableType]
-    )
-
-    return [
-        str(name)  # pyright: ignore[reportUnknownArgumentType]
-        for name in FilterGraph().get_input_devices()  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-    ]
-
-
-def list_webcams(max_index: int = MAX_PROBE_INDEX) -> list[WebcamInfo]:
-    if sys.platform == "darwin":
-        return list(_avf_records_to_webcam_infos(_avf_device_records()))
-    if sys.platform == "win32":
-        return list(_dshow_names_to_webcam_infos(_dshow_device_names()))
-    return _list_webcams_by_probe(max_index)
-
-
-def format_webcam_line(info: WebcamInfo) -> str:
-    match info:
-        case WebcamInfoNamed(index=index, name=name):
-            return f"[{index}] {name}"
-        case WebcamInfoProbed(index=index, backend=backend):
-            return f"[{index}] backend={backend}"
-        case _ as unreachable:
-            assert_never(unreachable)
-
-
-@dataclass(frozen=True)
 class FrameReady:
     frame: RgbaFrame
 
@@ -385,21 +191,12 @@ def _texture_to_bgra(texture: object) -> BgraFrame:
 
 def read_frame_bgr(source: FrameSource, frame_index: int) -> FrameReadBgr:
     """Same union shape as `read_frame`, but `FrameReadyBgr.frame` is BGR — no conversion
-    on the camera path. Callers that need RGBA (e.g. the Syphon-facing preview) convert
+    on the Syphon path. Callers that need RGBA (e.g. the Syphon-facing preview) convert
     themselves; the capture worker's hot path no longer pays for a conversion it discards.
     """
     match source:
-        case CameraSource(capture=capture):
-            ok, frame = capture.read()
-            if ok:
-                return FrameReadyBgr(frame=frame)
-            # A camera whose read failed but is still reported open is a transient
-            # glitch; once it reports closed, the stream is genuinely finished.
-            if not capture.isOpened():
-                return EndOfStream()
-            return ReadFailed()
         case SyntheticSource(width=width, height=height):
-            # Camera reads block at the sensor rate; synthetic frames pace themselves.
+            # Synthetic frames pace themselves, since nothing upstream blocks the loop.
             time.sleep(SYNTHETIC_FRAME_INTERVAL_S)
             rgba = synthetic_rgba_frame(width, height, frame_index)
             return FrameReadyBgr(frame=cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
@@ -430,8 +227,6 @@ def read_frame(source: FrameSource, frame_index: int) -> FrameRead:
 
 def release_source(source: FrameSource) -> None:
     match source:
-        case CameraSource(capture=capture):
-            capture.release()
         case SyntheticSource():
             pass
         case SyphonSource(client=client):
