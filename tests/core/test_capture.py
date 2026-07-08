@@ -12,8 +12,8 @@ from ravioli.core.capture import (
     FrameReadyBgr,
     ReadFailed,
     SyntheticSource,
+    SyphonNotFound,
     SyphonServerInfo,
-    SyphonServerNotFound,
     SyphonSource,
     WebcamInfoNamed,
     WebcamInfoProbed,
@@ -491,7 +491,7 @@ class TestOpenSyphonSource:
     def test_not_found_when_no_matching_name(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: [])
 
-        assert open_syphon_source("nope") == SyphonServerNotFound(name="nope")
+        assert open_syphon_source("nope") == SyphonNotFound(name="nope")
 
     def test_first_match_builds_source(self, monkeypatch: pytest.MonkeyPatch) -> None:
         raws = [

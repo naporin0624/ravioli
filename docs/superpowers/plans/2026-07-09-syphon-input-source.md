@@ -571,8 +571,8 @@ git commit -m "feat: add SyphonSource receive path with FrameIdle poll state"
   - `_raw_server_descriptions() -> list[RawServerDescription]`（darwin 適応子、`.servers` KeyError 回避の生読み）
   - `list_syphon_servers() -> list[SyphonServerInfo]`
   - `_build_metal_client(raw: RawServerDescription) -> SyphonClientLike`（darwin 適応子）
-  - `@dataclass(frozen=True, kw_only=True) SyphonServerNotFound`: `name: str`
-  - `SyphonOpenResult = SyphonSource | SyphonServerNotFound`
+  - `@dataclass(frozen=True, kw_only=True) SyphonNotFound`: `name: str`
+  - `SyphonOpenResult = SyphonSource | SyphonNotFound`
   - `open_syphon_source(server_name: str) -> SyphonOpenResult`（先頭一致、なければ NotFound）
 - 背景: syphon-python 0.1.1 の `SyphonServerDirectory.servers` は **icon 無しサーバー(Python 製 publisher)で KeyError**（obs 30062 / poc1 で確認）。よって `.servers` は使わず、`directory._syphonServerDirectoryObjC.sharedDirectory().servers()` で生 dict を読み `.get(key)` で名前等を取る。
 
@@ -582,7 +582,7 @@ git commit -m "feat: add SyphonSource receive path with FrameIdle poll state"
 ```python
 from ravioli.core.capture import (
     SyphonServerInfo,
-    SyphonServerNotFound,
+    SyphonNotFound,
     _descriptions_to_infos,
     format_source_line,
     list_syphon_servers,
@@ -651,7 +651,7 @@ class TestOpenSyphonSource:
     def test_not_found_when_no_matching_name(self, monkeypatch) -> None:
         monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: [])
 
-        assert open_syphon_source("nope") == SyphonServerNotFound(name="nope")
+        assert open_syphon_source("nope") == SyphonNotFound(name="nope")
 
     def test_first_match_builds_source(self, monkeypatch) -> None:
         raws = [
@@ -699,11 +699,11 @@ class SyphonServerInfo:
 
 
 @dataclass(frozen=True, kw_only=True)
-class SyphonServerNotFound:
+class SyphonNotFound:
     name: str
 
 
-type SyphonOpenResult = SyphonSource | SyphonServerNotFound
+type SyphonOpenResult = SyphonSource | SyphonNotFound
 
 SERVER_DISCOVERY_INTERVAL_S = 0.05
 _UUID_KEY = "SyphonServerDescriptionUUIDKey"
@@ -785,7 +785,7 @@ def open_syphon_source(server_name: str) -> SyphonOpenResult:
     raws = _raw_server_descriptions()
     matches = [raw for raw in raws if _description_string(raw, _NAME_KEY) == server_name]
     if len(matches) == 0:
-        return SyphonServerNotFound(name=server_name)
+        return SyphonNotFound(name=server_name)
     return SyphonSource(client=_build_metal_client(matches[0]), pump=make_run_loop_pump())
 ```
 
@@ -798,7 +798,7 @@ Expected: PASS / 0 errors
 
 - [ ] **Step 5: core/__init__.py に追加エクスポート**
 
-`SyphonServerInfo`, `SyphonServerNotFound`, `SyphonOpenResult`, `list_syphon_servers`, `open_syphon_source`, `format_source_line` を import と `__all__` に追加。
+`SyphonServerInfo`, `SyphonNotFound`, `SyphonOpenResult`, `list_syphon_servers`, `open_syphon_source`, `format_source_line` を import と `__all__` に追加。
 
 - [ ] **Step 6: コミット**
 
@@ -1182,7 +1182,7 @@ git commit -m "feat: add source_select for interactive Syphon source picking"
 - Test: `tests/test_cli.py`（webcam 前提を Syphon 前提に全面書き換え）
 
 **Interfaces:**
-- Consumes: `list_syphon_servers`, `open_syphon_source`, `SyphonSource`, `SyphonServerNotFound`, `format_source_line`（Task 3）, `select_source` 群（Task 5）。
+- Consumes: `list_syphon_servers`, `open_syphon_source`, `SyphonSource`, `SyphonNotFound`, `format_source_line`（Task 3）, `select_source` 群（Task 5）。
 - Produces: 位置引数 `source: str | None`（受信サーバー名）、`--source-list`、`PipelineConfig.source_name: str`。`--camera-fps`/`camera_id`/`_log_actual_camera_fps` を撤去。
 
 - [ ] **Step 1: PipelineConfig を改名（失敗を作る）**
@@ -1400,7 +1400,7 @@ Expected: FAIL（cli が旧 webcam API を参照）
 from ravioli.core import (
     PersonSegmenter,
     PipelineConfig,
-    SyphonServerNotFound,
+    SyphonNotFound,
     SyphonSource,
     UnsupportedPlatform,
     format_source_line,
@@ -1436,7 +1436,7 @@ def _run_headless(config: PipelineConfig) -> int:
     """実 I/O(Syphon 受信 / Syphon 送信 / YOLO)を構築して run_pipeline を回す。"""
     opened = open_syphon_source(config.source_name)
     match opened:
-        case SyphonServerNotFound(name=name):
+        case SyphonNotFound(name=name):
             typer.echo(f"Syphon source not found: {name}", err=True)
             return 1
         case SyphonSource() as source:

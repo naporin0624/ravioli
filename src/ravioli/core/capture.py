@@ -74,11 +74,11 @@ class SyphonServerInfo:
 
 
 @dataclass(frozen=True, kw_only=True)
-class SyphonServerNotFound:
+class SyphonNotFound:
     name: str
 
 
-type SyphonOpenResult = SyphonSource | SyphonServerNotFound
+type SyphonOpenResult = SyphonSource | SyphonNotFound
 
 SERVER_DISCOVERY_INTERVAL_S = 0.05
 _UUID_KEY = "SyphonServerDescriptionUUIDKey"
@@ -160,7 +160,7 @@ def open_syphon_source(server_name: str) -> SyphonOpenResult:
     raws = _raw_server_descriptions()
     matches = [raw for raw in raws if _description_string(raw, _NAME_KEY) == server_name]
     if len(matches) == 0:
-        return SyphonServerNotFound(name=server_name)
+        return SyphonNotFound(name=server_name)
     return SyphonSource(client=_build_metal_client(matches[0]), pump=make_run_loop_pump())
 
 
