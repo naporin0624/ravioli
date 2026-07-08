@@ -1519,6 +1519,7 @@ git commit -m "feat: CLI receives from a Syphon source instead of a webcam"
 ### Task 7: webcam コードの撤去
 
 **Files:**
+- Modify: `pyproject.toml`（pyright `include` から `pocs` を外す）
 - Modify: `src/ravioli/core/capture.py`（Camera/webcam 一式を削除）
 - Modify: `src/ravioli/core/__init__.py`（webcam エクスポート削除）
 - Modify: `src/ravioli/gui.py`（stub 署名を `source: str` に）
@@ -1529,12 +1530,28 @@ git commit -m "feat: CLI receives from a Syphon source instead of a webcam"
 **Interfaces:**
 - Produces: 入力は Syphon/Synthetic のみ。`FrameSource = SyntheticSource | SyphonSource`。
 
-- [ ] **Step 1: 依存が無いことを確認**
+**背景（PoC の扱い — ステークホルダー決定 2026-07-09）:** `pocs/poc2_face_detection.py` /
+`poc3_fewshot_recognition.py` / `poc4_wired_mask.py` / `poc5_polytrace.py` は core の
+`open_camera`/`CameraSource` を参照しており、webcam 撤去で pyright が赤くなる。PoC は使い捨ての
+検証スクリプトなので **pyright の解析対象から外す**（`src/` と `tests/` は厳密チェックを維持）。
+`poc1_camera_to_syphon.py` は自前のローカル `CameraSource` を定義しており core 非依存なので無関係。
+
+- [ ] **Step 1: pyright の include から pocs を外す**
+
+`pyproject.toml` の `[tool.pyright]` を変更:
+```toml
+include = ["src", "tests"]
+extraPaths = ["pocs"]
+```
+`include` から `"pocs"` を削除する（`extraPaths = ["pocs"]` は**残す** — `tests/test_poc*.py` が
+PoC モジュールを import して解決できるようにするため。include 外なので PoC 自体の診断は報告されない）。
+
+- [ ] **Step 2: 依存が無いことを確認（src / tests のみ対象）**
 
 Run: `grep -rnE "CameraSource|open_camera|list_webcams|format_webcam_line|WebcamInfo|webcam_select|CameraOpenFailed|_capture_backend|_probe_index|AvfDeviceRecord|_avf_|_dshow_" src/ tests/`
-Expected: 参照は capture.py / __init__.py / test_capture.py / webcam_select.py / test_webcam_select.py（これから消す箇所）のみ。cli.py・pipeline.py・gui 本体に無いこと。
+Expected: 参照は capture.py / __init__.py / test_capture.py / webcam_select.py / test_webcam_select.py（これから消す箇所）のみ。cli.py・pipeline.py・gui 本体・tests/test_cli.py・tests/core/test_pipeline.py に無いこと。`pocs/` は grep 対象外（除外済み）。
 
-- [ ] **Step 2: capture.py から webcam/Camera を削除**
+- [ ] **Step 3: capture.py から webcam/Camera を削除**
 
 `src/ravioli/core/capture.py` から次を削除:
 - `CaptureDevice`(Protocol), `CameraSource`, `CameraOpenResult`, `CameraOpenFailed`
@@ -1548,7 +1565,7 @@ Expected: 参照は capture.py / __init__.py / test_capture.py / webcam_select.p
 - `read_frame_bgr` / `release_source` の `match` から `CameraSource` case を削除
   （`SyntheticSource` と `SyphonSource` の2 case + `_ as unreachable`）。
 
-- [ ] **Step 3: 参照ファイルを更新**
+- [ ] **Step 4: 参照ファイルを更新**
 
 - `src/ravioli/core/__init__.py`: `CameraSource`, `CameraOpenFailed`, `CameraOpenResult`,
   `WebcamInfo`, `WebcamInfoNamed`, `WebcamInfoProbed`, `format_webcam_line`, `list_webcams`,
@@ -1564,17 +1581,17 @@ def launch_gui(source: str) -> None:
   `FakeCaptureDevice`, `FakeVideoCapture` と関連 import を削除。Synthetic/Syphon テストは残す。
 - Delete: `src/ravioli/webcam_select.py`, `tests/test_webcam_select.py`。
 
-- [ ] **Step 4: 緑を確認**
+- [ ] **Step 5: 緑を確認**
 
 Run: `uv run pytest -v && uv run pyright && uv run ruff check`
 Expected: PASS / 0 errors。webcam 参照ゼロ。
 
-- [ ] **Step 5: 撤去の再確認**
+- [ ] **Step 6: 撤去の再確認**
 
 Run: `grep -rnE "CameraSource|open_camera|list_webcams|WebcamInfo|webcam_select" src/ tests/`
 Expected: 出力なし（0 件）。
 
-- [ ] **Step 6: コミット**
+- [ ] **Step 7: コミット**
 
 ```bash
 git add -A
