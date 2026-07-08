@@ -329,40 +329,56 @@ class FakeSyphonClient:
         self.stopped = True
 
 
-def _rgba(rgb: tuple[int, int, int]) -> np.ndarray:
+def _bgra(bgr: tuple[int, int, int]) -> np.ndarray:
+    """PoC0 実測: Syphon 受信テクスチャの readback は BGRA バイト順。フェイクもそれに倣う。"""
     frame = np.zeros((2, 2, 4), dtype=np.uint8)
-    frame[:, :, 0], frame[:, :, 1], frame[:, :, 2] = rgb
+    frame[:, :, 0], frame[:, :, 1], frame[:, :, 2] = bgr
     frame[:, :, 3] = 255
     return frame
 
 
-def _identity_texture_to_rgba(monkeypatch) -> None:
-    # 実 MTLTexture 変換の代わりに、フェイクが返す ndarray をそのまま RGBA とみなす。
-    monkeypatch.setattr(
-        "ravioli.core.capture._texture_to_rgba", lambda texture: texture
-    )
+def _identity_texture_to_bgra(monkeypatch) -> None:
+    # 実 MTLTexture 変換の代わりに、フェイクが返す ndarray をそのまま BGRA とみなす。
+    monkeypatch.setattr("ravioli.core.capture._texture_to_bgra", lambda texture: texture)
 
 
 class TestReadFrameBgrSyphonSource:
-    def test_new_frame_returns_bgr(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
-        client = FakeSyphonClient(frames=[_rgba((255, 0, 0))])  # R
+    def test_new_frame_preserves_bgr_channels(self, monkeypatch) -> None:
+        _identity_texture_to_bgra(monkeypatch)
+        # 受信 BGRA(B=0,G=0,R=255) → パイプライン BGR(0,0,255)。色反転しないこと。
+        client = FakeSyphonClient(frames=[_bgra((0, 0, 255))])
         source = SyphonSource(client=client, pump=FakeRunLoopPump())
 
         result = read_frame_bgr(source, frame_index=0)
 
         assert isinstance(result, FrameReadyBgr)
-        # RGBA(255,0,0) → BGR(0,0,255)
+        assert result.frame.shape == (2, 2, 3)
         assert tuple(int(c) for c in result.frame[0, 0]) == (0, 0, 255)
 
+    def test_frame_is_vertically_flipped(self, monkeypatch) -> None:
+        # PoC0/obs27042: Metal readback は上下反転。受信入口で戻すので、受信テクスチャの
+        # 先頭行(top)は出力では末尾行(bottom)に来る。
+        _identity_texture_to_bgra(monkeypatch)
+        bgra = np.zeros((2, 2, 4), dtype=np.uint8)
+        bgra[0, :] = (10, 10, 10, 255)  # top row
+        bgra[1, :] = (200, 200, 200, 255)  # bottom row
+        source = SyphonSource(client=FakeSyphonClient(frames=[bgra]), pump=FakeRunLoopPump())
+
+        result = read_frame_bgr(source, frame_index=0)
+
+        assert isinstance(result, FrameReadyBgr)
+        # flip 後: 出力 top 行は受信 bottom 行(200)
+        assert int(result.frame[0, 0, 0]) == 200
+        assert int(result.frame[1, 0, 0]) == 10
+
     def test_no_new_frame_is_frame_idle(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
+        _identity_texture_to_bgra(monkeypatch)
         source = SyphonSource(client=FakeSyphonClient(frames=[]), pump=FakeRunLoopPump())
 
         assert isinstance(read_frame_bgr(source, frame_index=0), FrameIdle)
 
     def test_invalid_client_is_end_of_stream(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
+        _identity_texture_to_bgra(monkeypatch)
         source = SyphonSource(
             client=FakeSyphonClient(frames=[], valid=False), pump=FakeRunLoopPump()
         )
@@ -370,7 +386,7 @@ class TestReadFrameBgrSyphonSource:
         assert isinstance(read_frame_bgr(source, frame_index=0), EndOfStream)
 
     def test_pump_is_updated_each_read(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
+        _identity_texture_to_bgra(monkeypatch)
         pump = FakeRunLoopPump()
         source = SyphonSource(client=FakeSyphonClient(frames=[]), pump=pump)
 
@@ -381,8 +397,8 @@ class TestReadFrameBgrSyphonSource:
 
 class TestReadFrameSyphonSource:
     def test_new_frame_returns_rgba_frame_ready(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
-        source = SyphonSource(client=FakeSyphonClient(frames=[_rgba((0, 255, 0))]), pump=FakeRunLoopPump())
+        _identity_texture_to_bgra(monkeypatch)
+        source = SyphonSource(client=FakeSyphonClient(frames=[_bgra((0, 255, 0))]), pump=FakeRunLoopPump())
 
         result = read_frame(source, frame_index=0)
 
@@ -390,7 +406,7 @@ class TestReadFrameSyphonSource:
         assert result.frame.shape == (2, 2, 4)
 
     def test_no_new_frame_is_frame_idle(self, monkeypatch) -> None:
-        _identity_texture_to_rgba(monkeypatch)
+        _identity_texture_to_bgra(monkeypatch)
         source = SyphonSource(client=FakeSyphonClient(frames=[]), pump=FakeRunLoopPump())
 
         assert isinstance(read_frame(source, frame_index=0), FrameIdle)
@@ -463,19 +479,27 @@ type FrameRead = FrameReady | EndOfStream | ReadFailed | FrameIdle
 type FrameReadBgr = FrameReadyBgr | EndOfStream | ReadFailed | FrameIdle
 ```
 
-`read_frame_bgr` の前に texture 変換ヘルパを追加:
+`read_frame_bgr` の前に texture 変換ヘルパを追加（PoC0 実測: 受信 readback は **BGRA バイト順**）:
 ```python
-def _texture_to_rgba(texture: object) -> RgbaFrame:
-    """MTLTexture を RGBA numpy に読み出す。実 syphon 変換はここでのみ遅延 import する。"""
+def _texture_to_bgra(texture: object) -> BgraFrame:
+    """MTLTexture を numpy に読み出す。Syphon の IOSurface 転送は受信側に BGRA を渡すので、
+    copy_mtl_texture_to_image の生バイト reshape 出力は実質 BGRA(PoC0 で pixelFormat=BGRA8Unorm
+    を確認)。実 syphon 変換はここでのみ遅延 import する。
+    """
     from syphon.utils.numpy import (
         copy_mtl_texture_to_image,  # pyright: ignore[reportMissingTypeStubs]
     )
 
-    rgba: RgbaFrame = copy_mtl_texture_to_image(texture)
-    return rgba
+    bgra: BgraFrame = copy_mtl_texture_to_image(texture)
+    return bgra
 ```
 
-`read_frame_bgr` の `match` に `SyphonSource` case を追加（`SyntheticSource` case の前後どちらでも可、`_ as unreachable` の前）:
+注: `BgraFrame` 型が frames.py に無ければ `RgbaFrame` と同じ `npt.NDArray[np.uint8]` 別名として
+frames.py に足すか、ここでは `npt.NDArray[np.uint8]` を直接使う（`Any` は使わない）。
+
+`read_frame_bgr` の `match` に `SyphonSource` case を追加（`_ as unreachable` の前）。受信は
+**BGRA かつ Metal readback で上下反転**しているため、色は `COLOR_BGRA2BGR` で alpha を落とし、
+向きは `cv2.flip(..., 0)` で戻す（PoC0 / obs27042）:
 ```python
         case SyphonSource(client=client, pump=pump):
             pump.update_run_loop()
@@ -483,9 +507,14 @@ def _texture_to_rgba(texture: object) -> RgbaFrame:
                 return EndOfStream()
             if not client.has_new_frame:
                 return FrameIdle()
-            rgba = _texture_to_rgba(client.new_frame_image)
-            return FrameReadyBgr(frame=cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR))
+            bgra = _texture_to_bgra(client.new_frame_image)
+            bgr = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
+            # Metal readback は top-left 原点で numpy(bottom-left)に対し上下反転する。
+            return FrameReadyBgr(frame=cv2.flip(bgr, 0))
 ```
+
+⚠️ 実装後の live 検証(T4)で上下・色を実映像で必ず確認すること。送信側の flip 設定次第で
+上下が変わる可能性があるため、`cv2.flip` の要否は live で最終判断する。
 
 `read_frame` の `match` を FrameIdle 素通しに更新:
 ```python
@@ -536,19 +565,21 @@ git commit -m "feat: add SyphonSource receive path with FrameIdle poll state"
 - Consumes: `make_run_loop_pump`（Task 1）, `SyphonSource`（Task 2）。
 - Produces:
   - `@dataclass(frozen=True, kw_only=True) SyphonServerInfo`: `index: int`, `uuid: str`, `name: str`, `app_name: str`
+  - `RawServerDescription`(Protocol): `get(key: str) -> object`（poc1 と同型。生 ObjC description）
   - `format_source_line(info: SyphonServerInfo) -> str` → `"[i] app_name / name"`
-  - `_descriptions_to_infos(descriptions) -> list[SyphonServerInfo]`（純粋、テスト対象）
-  - `list_syphon_servers() -> list[SyphonServerInfo]`（darwin 適応子）
+  - `_descriptions_to_infos(raws: list[RawServerDescription]) -> list[SyphonServerInfo]`（純粋、テスト対象）
+  - `_raw_server_descriptions() -> list[RawServerDescription]`（darwin 適応子、`.servers` KeyError 回避の生読み）
+  - `list_syphon_servers() -> list[SyphonServerInfo]`
+  - `_build_metal_client(raw: RawServerDescription) -> SyphonClientLike`（darwin 適応子）
   - `@dataclass(frozen=True, kw_only=True) SyphonServerNotFound`: `name: str`
   - `SyphonOpenResult = SyphonSource | SyphonServerNotFound`
   - `open_syphon_source(server_name: str) -> SyphonOpenResult`（先頭一致、なければ NotFound）
+- 背景: syphon-python 0.1.1 の `SyphonServerDirectory.servers` は **icon 無しサーバー(Python 製 publisher)で KeyError**（obs 30062 / poc1 で確認）。よって `.servers` は使わず、`directory._syphonServerDirectoryObjC.sharedDirectory().servers()` で生 dict を読み `.get(key)` で名前等を取る。
 
 - [ ] **Step 1: 失敗テストを書く**
 
-`tests/core/test_capture.py` に追記:
+`tests/core/test_capture.py` に追記（`FakeRunLoopPump` は Task 2 で追加済みを再利用）:
 ```python
-from dataclasses import dataclass
-
 from ravioli.core.capture import (
     SyphonServerInfo,
     SyphonServerNotFound,
@@ -559,29 +590,44 @@ from ravioli.core.capture import (
 )
 
 
-@dataclass(frozen=True)
-class FakeDesc:
-    uuid: str
-    name: str
-    app_name: str
-    raw: object = None
+class FakeRawDescription:
+    """poc1 の RawServerDescription(.get(key)->object) に構造的に一致するフェイク生 dict。"""
+
+    def __init__(self, *, uuid: str, name: str, app_name: str) -> None:
+        self._data = {
+            "SyphonServerDescriptionUUIDKey": uuid,
+            "SyphonServerDescriptionNameKey": name,
+            "SyphonServerDescriptionAppNameKey": app_name,
+        }
+
+    def get(self, key: str) -> object:
+        return self._data.get(key)
 
 
 class TestDescriptionsToInfos:
     def test_empty_returns_empty(self) -> None:
         assert _descriptions_to_infos([]) == []
 
-    def test_assigns_sequential_indices_in_order(self) -> None:
-        descs = [
-            FakeDesc(uuid="u0", name="Main", app_name="OBS"),
-            FakeDesc(uuid="u1", name="Cam", app_name="gemelli"),
+    def test_maps_keys_with_sequential_indices(self) -> None:
+        raws = [
+            FakeRawDescription(uuid="u0", name="Main", app_name="OBS"),
+            FakeRawDescription(uuid="u1", name="Cam", app_name="gemelli"),
         ]
 
-        result = _descriptions_to_infos(descs)
+        result = _descriptions_to_infos(raws)
 
         assert result == [
             SyphonServerInfo(index=0, uuid="u0", name="Main", app_name="OBS"),
             SyphonServerInfo(index=1, uuid="u1", name="Cam", app_name="gemelli"),
+        ]
+
+    def test_missing_key_becomes_empty_string(self) -> None:
+        class Bare:
+            def get(self, key: str) -> object:
+                return None
+
+        assert _descriptions_to_infos([Bare()]) == [
+            SyphonServerInfo(index=0, uuid="", name="", app_name="")
         ]
 
 
@@ -591,22 +637,10 @@ class TestFormatSourceLine:
         assert format_source_line(info) == "[2] OBS / Main"
 
 
-class FakeDirectory:
-    def __init__(self, descs: list[FakeDesc]) -> None:
-        self._descs = descs
-        self.run_loop_interval = 1.0
-
-    @property
-    def servers(self) -> list[FakeDesc]:
-        return self._descs
-
-
 class TestListSyphonServers:
-    def test_maps_directory_servers_to_infos(self, monkeypatch) -> None:
-        descs = [FakeDesc(uuid="u0", name="Main", app_name="OBS")]
-        monkeypatch.setattr(
-            "ravioli.core.capture._make_discovery_directory", lambda: FakeDirectory(descs)
-        )
+    def test_maps_raw_descriptions_to_infos(self, monkeypatch) -> None:
+        raws = [FakeRawDescription(uuid="u0", name="Main", app_name="OBS")]
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: raws)
 
         result = list_syphon_servers()
 
@@ -615,35 +649,27 @@ class TestListSyphonServers:
 
 class TestOpenSyphonSource:
     def test_not_found_when_no_matching_name(self, monkeypatch) -> None:
-        monkeypatch.setattr(
-            "ravioli.core.capture._make_discovery_directory", lambda: FakeDirectory([])
-        )
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: [])
 
-        result = open_syphon_source("nope")
-
-        assert result == SyphonServerNotFound(name="nope")
+        assert open_syphon_source("nope") == SyphonServerNotFound(name="nope")
 
     def test_first_match_builds_source(self, monkeypatch) -> None:
-        descs = [
-            FakeDesc(uuid="u0", name="Main", app_name="A", raw="raw0"),
-            FakeDesc(uuid="u1", name="Main", app_name="B", raw="raw1"),
+        raws = [
+            FakeRawDescription(uuid="u0", name="Main", app_name="A"),
+            FakeRawDescription(uuid="u1", name="Main", app_name="B"),
         ]
-        monkeypatch.setattr(
-            "ravioli.core.capture._make_discovery_directory", lambda: FakeDirectory(descs)
-        )
+        monkeypatch.setattr("ravioli.core.capture._raw_server_descriptions", lambda: raws)
         built: dict[str, object] = {}
         monkeypatch.setattr(
             "ravioli.core.capture._build_metal_client",
-            lambda desc: built.setdefault("desc", desc) or object(),
+            lambda raw: built.setdefault("raw", raw) or object(),
         )
-        monkeypatch.setattr(
-            "ravioli.core.capture.make_run_loop_pump", lambda: FakeRunLoopPump()
-        )
+        monkeypatch.setattr("ravioli.core.capture.make_run_loop_pump", lambda: FakeRunLoopPump())
 
         result = open_syphon_source("Main")
 
         assert isinstance(result, SyphonSource)
-        assert built["desc"] is descs[0]  # 先頭一致
+        assert built["raw"] is raws[0]  # 先頭一致
 ```
 
 - [ ] **Step 2: 失敗を確認**
@@ -680,24 +706,31 @@ class SyphonServerNotFound:
 type SyphonOpenResult = SyphonSource | SyphonServerNotFound
 
 SERVER_DISCOVERY_INTERVAL_S = 0.05
+_UUID_KEY = "SyphonServerDescriptionUUIDKey"
+_NAME_KEY = "SyphonServerDescriptionNameKey"
+_APP_NAME_KEY = "SyphonServerDescriptionAppNameKey"
 
 
-class _ServerDescriptionLike(Protocol):
-    """発見結果 SyphonServerDescription の、名前付けに使うフィールドだけ。"""
+class RawServerDescription(Protocol):
+    """発見結果の生 ObjC dict の、名前付けに使う `.get(key)` だけ（poc1 と同型）。"""
 
-    uuid: str
-    name: str
-    app_name: str
+    def get(self, key: str) -> object: ...
 
 
-def _descriptions_to_infos(
-    descriptions: list[_ServerDescriptionLike],
-) -> list[SyphonServerInfo]:
+def _description_string(raw: RawServerDescription, key: str) -> str:
+    value = raw.get(key)
+    return "" if value is None else str(value)
+
+
+def _descriptions_to_infos(raws: list[RawServerDescription]) -> list[SyphonServerInfo]:
     return [
         SyphonServerInfo(
-            index=index, uuid=desc.uuid, name=desc.name, app_name=desc.app_name
+            index=index,
+            uuid=_description_string(raw, _UUID_KEY),
+            name=_description_string(raw, _NAME_KEY),
+            app_name=_description_string(raw, _APP_NAME_KEY),
         )
-        for index, desc in enumerate(descriptions)
+        for index, raw in enumerate(raws)
     ]
 
 
@@ -705,43 +738,58 @@ def format_source_line(info: SyphonServerInfo) -> str:
     return f"[{info.index}] {info.app_name} / {info.name}"
 
 
-def _make_discovery_directory() -> object:
-    """darwin 専用: 発見用 SyphonServerDirectory を短い pump 間隔で作る。
+def _raw_server_descriptions() -> list[RawServerDescription]:
+    """darwin 専用: 実行中 Syphon サーバーの生 ObjC description を返す。
 
-    テストは capture 側のこの関数を差し替えて syphon を触らずに検証する。
+    syphon-python 0.1.1 の `.servers` は icon 無しサーバー(Python 製 publisher 等)で
+    KeyError になる(obs 30062)。private ObjC ブリッジを直接読んで回避する(poc1 と同じ)。
+    テストはこの関数を差し替えて syphon を触らずに検証する。
     """
     from syphon import SyphonServerDirectory  # pyright: ignore[reportMissingTypeStubs]
 
     directory = SyphonServerDirectory()
     directory.run_loop_interval = SERVER_DISCOVERY_INTERVAL_S
-    return directory
+    directory.update_run_loop()
+    raw_directory = directory._syphonServerDirectoryObjC.sharedDirectory()  # pyright: ignore[reportPrivateUsage, reportUnknownMemberType, reportUnknownVariableType, reportAttributeAccessIssue]
+    servers: list[RawServerDescription] = list(raw_directory.servers())  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
+    return servers
 
 
 def list_syphon_servers() -> list[SyphonServerInfo]:
-    directory = _make_discovery_directory()
-    servers: list[_ServerDescriptionLike] = directory.servers  # pyright: ignore[reportAttributeAccessIssue]
-    return _descriptions_to_infos(servers)
+    return _descriptions_to_infos(_raw_server_descriptions())
 
 
-def _build_metal_client(description: object) -> SyphonClientLike:
-    """darwin 専用: SyphonMetalClient を組み立てる。テストは差し替える。"""
-    from syphon import SyphonMetalClient  # pyright: ignore[reportMissingTypeStubs]
+def _build_metal_client(raw: RawServerDescription) -> SyphonClientLike:
+    """darwin 専用: 生 description から SyphonMetalClient を組み立てる。テストは差し替える。
 
-    client: SyphonClientLike = SyphonMetalClient(description)  # pyright: ignore[reportArgumentType]
+    `.servers` KeyError を避けるため SyphonServerDescription を手組みする(icon=None、
+    raw=生 dict)。SyphonMetalClient は description.raw のみ参照する(client.py 実装確認済み)。
+    """
+    from syphon import (  # pyright: ignore[reportMissingTypeStubs]
+        SyphonMetalClient,
+        SyphonServerDescription,
+    )
+
+    description = SyphonServerDescription(
+        _description_string(raw, _UUID_KEY),
+        _description_string(raw, _NAME_KEY),
+        _description_string(raw, _APP_NAME_KEY),
+        None,  # icon: 受信では不要
+        raw,
+    )
+    client: SyphonClientLike = SyphonMetalClient(description)
     return client
 
 
 def open_syphon_source(server_name: str) -> SyphonOpenResult:
-    directory = _make_discovery_directory()
-    servers: list[_ServerDescriptionLike] = directory.servers  # pyright: ignore[reportAttributeAccessIssue]
-    matches = [desc for desc in servers if desc.name == server_name]
+    raws = _raw_server_descriptions()
+    matches = [raw for raw in raws if _description_string(raw, _NAME_KEY) == server_name]
     if len(matches) == 0:
         return SyphonServerNotFound(name=server_name)
-    client = _build_metal_client(matches[0])
-    return SyphonSource(client=client, pump=make_run_loop_pump())
+    return SyphonSource(client=_build_metal_client(matches[0]), pump=make_run_loop_pump())
 ```
 
-注: pyright ignore は実際の型エラー箇所に合わせて調整すること（`_ServerDescriptionLike` を使えば `directory.servers` の attribute アクセスは object 相当になるため narrow が要る。必要なら `_make_discovery_directory` の戻り型を Protocol にして ignore を減らす）。
+注: pyright ignore は実際の firing 行・ルールに合わせて調整すること（private 属性 `_syphonServerDirectoryObjC` は `reportPrivateUsage`、syphon 無スタブ由来は `reportUnknownMemberType` 等）。`None` を icon に渡す箇所は syphon 無スタブで Unknown 扱いになり型エラーは出ない見込み。
 
 - [ ] **Step 4: 緑を確認**
 
