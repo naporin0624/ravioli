@@ -6,8 +6,13 @@ import pytest
 from cv2.typing import MatLike
 
 from ravioli.core import pipeline as pipeline_module
-from ravioli.core.capture import CameraSource
+from ravioli.core.capture import ReadFailed, SyphonSource
 from ravioli.core.pipeline import PipelineConfig, run_pipeline, should_publish
+
+
+@pytest.fixture(autouse=True)
+def _identity_texture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ravioli.core.capture._texture_to_bgra", lambda texture: texture)
 
 
 class TestShouldPublish:
@@ -22,33 +27,59 @@ class TestShouldPublish:
         assert should_publish(gated=True, mask=mask) is True
 
 
-class FakeCaptureDevice:
-    """A fake conforming to the CaptureDevice protocol, for hardware-free tests.
+class FakeRunLoopPump:
+    def update_run_loop(self) -> None:
+        return None
 
-    Mirrors tests/core/test_capture.py:15-37; duplicated here so this test module
-    stays self-contained (no cross-test-module import, no shared conftest yet).
-    """
 
-    def __init__(self, frames: list[np.ndarray], *, opened_after_exhausted: bool = True) -> None:
+def _frames(count: int, *, width: int = 4, height: int = 4) -> list[np.ndarray]:
+    out: list[np.ndarray] = []
+    for i in range(count):
+        frame = np.zeros((height, width, 4), dtype=np.uint8)
+        frame[:, :, 3] = 255
+        frame[:, :, 0] = i % 256
+        out.append(frame)
+    return out
+
+
+class PacedSyphonClient:
+    """delay_s ごとに1フレーム。尽きたら is_valid=False(EndOfStream 相当)。"""
+
+    def __init__(self, frames: list[np.ndarray], *, delay_s: float) -> None:
         self._frames = frames
+        self._delay_s = delay_s
         self._index = 0
-        self._opened_after_exhausted = opened_after_exhausted
-        self.released = False
+        self._last = time.monotonic()
+        self.stopped = False
 
-    def read(self) -> tuple[bool, np.ndarray]:
-        if self._index >= len(self._frames):
-            return False, np.zeros((1, 1, 3), dtype=np.uint8)
-        frame = self._frames[self._index]
-        self._index += 1
-        return True, frame
+    @property
+    def is_valid(self) -> bool:
+        return self._index < len(self._frames)
 
-    def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture's method name
+    @property
+    def has_new_frame(self) -> bool:
         if self._index >= len(self._frames):
-            return self._opened_after_exhausted
+            return False
+        if time.monotonic() - self._last < self._delay_s:
+            return False
         return True
 
-    def release(self) -> None:
-        self.released = True
+    @property
+    def new_frame_image(self) -> object:
+        frame = self._frames[self._index]
+        self._index += 1
+        self._last = time.monotonic()
+        return frame
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def _source(count: int, *, delay_s: float = 0.0, width: int = 4, height: int = 4) -> SyphonSource:
+    return SyphonSource(
+        client=PacedSyphonClient(_frames(count, width=width, height=height), delay_s=delay_s),
+        pump=FakeRunLoopPump(),
+    )
 
 
 class RecordingSink:
@@ -81,51 +112,57 @@ class FailingSegmenter:
         raise RuntimeError("model exploded")
 
 
-def _frames(count: int) -> list[np.ndarray]:
-    return [np.full((36, 64, 3), 128, dtype=np.uint8) for _ in range(count)]
+class IdleThenEndClient:
+    """最初の数 poll は idle、その後 is_valid=False で正常終了。フレームは出さない。"""
+
+    def __init__(self, idle_polls: int) -> None:
+        self._remaining = idle_polls
+        self.stopped = False
+
+    @property
+    def is_valid(self) -> bool:
+        return self._remaining > 0
+
+    @property
+    def has_new_frame(self) -> bool:
+        self._remaining -= 1
+        return False
+
+    @property
+    def new_frame_image(self) -> object:
+        raise AssertionError("no frame should be read")
+
+    def stop(self) -> None:
+        self.stopped = True
 
 
-def _source(count: int) -> CameraSource:
-    return CameraSource(capture=FakeCaptureDevice(_frames(count), opened_after_exhausted=False))
+class ExplodingSyphonClient:
+    """is_valid の参照そのものが例外を投げる fake — capture worker のクラッシュ経路用。"""
 
+    @property
+    def is_valid(self) -> bool:
+        raise RuntimeError("device unplugged")
 
-class PacedCaptureDevice:
-    """A fake that sleeps inside `read()`, so capture is much slower than a fast tick.
+    @property
+    def has_new_frame(self) -> bool:
+        return False
 
-    Used to prove the render loop is decoupled from the capture rate: with the source
-    alive for ~len(frames) * delay_s seconds, a much faster render_fps should still
-    re-render the latest (unchanged) frame on every tick, producing far more publishes
-    than frames supplied.
-    """
+    @property
+    def new_frame_image(self) -> object:
+        raise AssertionError("no frame should be read")
 
-    def __init__(self, frames: list[np.ndarray], delay_s: float) -> None:
-        self._frames = frames
-        self._delay_s = delay_s
-        self._index = 0
-
-    def read(self) -> tuple[bool, np.ndarray]:
-        time.sleep(self._delay_s)
-        if self._index >= len(self._frames):
-            return False, np.zeros((1, 1, 3), dtype=np.uint8)
-        frame = self._frames[self._index]
-        self._index += 1
-        return True, frame
-
-    def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture's method name
-        return self._index < len(self._frames)
-
-    def release(self) -> None:
-        pass
+    def stop(self) -> None:
+        return None
 
 
 class TestRunPipeline:
     def test_ungated_publishes_and_exits_zero_on_end_of_stream(self) -> None:
         sink = RecordingSink()
         # tick 駆動では capture 停止を検知した時点で drain なしに即終了するため、遅延なしの
-        # FakeCaptureDevice だと capture が最初の render tick より先に全フレームを読み切り
+        # PacedSyphonClient だと capture が最初の render tick より先に全フレームを読み切り
         # 1 枚も publish されないまま抜けうる(実カメラの read() はセンサーレートでブロック
         # するので非現実的な競合)。数 tick 分は生きているようわずかな遅延を入れる。
-        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.01))
+        source = _source(5, delay_s=0.01)
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
@@ -136,7 +173,7 @@ class TestRunPipeline:
     def test_gated_publishes_after_first_mask(self) -> None:
         sink = RecordingSink()
         seg = InstantSegmenter()
-        source = CameraSource(capture=PacedCaptureDevice(_frames(50), delay_s=0.005))
+        source = _source(50, delay_s=0.005)
         config = PipelineConfig(camera_index=0, gate_to_persons=True)
         code = run_pipeline(config, source, sink, seg)
         assert code == 0
@@ -151,15 +188,27 @@ class TestRunPipeline:
     def test_seg_worker_death_exits_nonzero_and_publishes_nothing(self) -> None:
         sink = RecordingSink()
         config = PipelineConfig(camera_index=0, gate_to_persons=True)
-        code = run_pipeline(config, _source(300), sink, FailingSegmenter())
+        # delay_s なしだと 300 フレームの capture が(cv2 変換込みでも)一瞬で尽きてしまい、
+        # 初回フレームで即座に失敗する seg スレッドがスケジュールされる前に capture が
+        # CaptureEnded に落ちて exit 0 になるレースがあった。capture を確実に生かしておく
+        # ため、他のペース調整テストと同じ短い delay_s を入れる。
+        code = run_pipeline(config, _source(300, delay_s=0.001), sink, FailingSegmenter())
         assert code == 1
         assert sink.published == []  # マスクが一度も来ないので何も流れない
 
-    def test_capture_failure_exits_nonzero(self, capsys: pytest.CaptureFixture[str]) -> None:
-        # 開いたまま read だけ失敗し続けるデバイス → ReadFailed が 30 連続 → CaptureFailed
-        source = CameraSource(capture=FakeCaptureDevice([], opened_after_exhausted=True))
+    def test_capture_failure_exits_nonzero(
+        self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # SyphonSource の read_frame_bgr は構造的に ReadFailed を返さない
+        # (EndOfStream/FrameIdle/FrameReadyBgr のみ)。失敗カウンタの閾値到達は capture
+        # ソース非依存の _capture_worker 側ロジックなので、read_frame_bgr を差し替えて
+        # ReadFailed を返し続けさせて検証する。
+        def _always_read_failed(source: SyphonSource, frame_index: int) -> ReadFailed:
+            return ReadFailed()
+
+        monkeypatch.setattr(pipeline_module, "read_frame_bgr", _always_read_failed)
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
-        code = run_pipeline(config, source, RecordingSink(), None)
+        code = run_pipeline(config, _source(0), RecordingSink(), None)
         assert code == 1
         assert "too many consecutive read failures" in capsys.readouterr().out
 
@@ -172,11 +221,11 @@ class TestRunPipeline:
         monkeypatch.setattr(pipeline_module, "FPS_REPORT_INTERVAL_S", 0.0)
         sink = RecordingSink()
         # tick 駆動では capture 停止を検知した時点で即終了する(drain なし)ので、
-        # 遅延なしの FakeCaptureDevice だと capture が render loop の最初の tick より先に
+        # 遅延なしの PacedSyphonClient だと capture が render loop の最初の tick より先に
         # 20 フレーム全部を読み切って終わってしまい、1 枚も publish されないまま抜けうる。
         # 実カメラの read() はセンサーレートでブロックするので、これは非現実的な競合。
         # 数 tick 分は capture が生きているようにわずかな遅延を入れる。
-        source = CameraSource(capture=PacedCaptureDevice(_frames(20), delay_s=0.01))
+        source = _source(20, delay_s=0.01)
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
@@ -192,17 +241,7 @@ class TestRunPipeline:
     def test_capture_worker_crash_exits_nonzero_with_crash_reason(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        class ExplodingCaptureDevice:
-            def read(self) -> tuple[bool, np.ndarray]:
-                raise RuntimeError("device unplugged")
-
-            def isOpened(self) -> bool:  # noqa: N802 - mirrors cv2.VideoCapture
-                return True
-
-            def release(self) -> None:
-                pass
-
-        source = CameraSource(capture=ExplodingCaptureDevice())
+        source = SyphonSource(client=ExplodingSyphonClient(), pump=FakeRunLoopPump())
         config = PipelineConfig(camera_index=0, gate_to_persons=False)
         code = run_pipeline(config, source, RecordingSink(), None)
         assert code == 1
@@ -214,7 +253,7 @@ class TestRunPipeline:
         # 繰り返し再描画して 200Hz * 0.1s ≈ 20 publish 相当になるはず — 5 フレームという
         # 供給数を大きく超える publish は「render が capture 到着を待っていない」証拠。
         sink = RecordingSink()
-        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.02))
+        source = _source(5, delay_s=0.02)
         config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=200.0)
 
         code = run_pipeline(config, source, sink, segmenter=None)
@@ -229,7 +268,7 @@ class TestRunPipeline:
         # していたため、notify 側のレート(~150-200/s)に張り付いて自走していた
         # (実測: render-fps=30 指定で ~40fps)。
         sink = RecordingSink()
-        source = CameraSource(capture=PacedCaptureDevice(_frames(150), delay_s=0.005))
+        source = _source(150, delay_s=0.005)
         config = PipelineConfig(camera_index=0, gate_to_persons=False, render_fps=20.0)
 
         before = time.monotonic()
@@ -254,7 +293,7 @@ class TestRunPipeline:
 
     def test_rotation_90_publishes_portrait_frames(self) -> None:
         sink = RecordingSink()
-        source = CameraSource(capture=PacedCaptureDevice(_frames(5), delay_s=0.01))
+        source = _source(5, delay_s=0.01, width=64, height=36)
         config = PipelineConfig(camera_index=0, gate_to_persons=False, rotation=90)
         code = run_pipeline(config, source, sink, segmenter=None)
         assert code == 0
@@ -265,3 +304,13 @@ class TestRunPipeline:
     def test_default_rotation_is_zero(self) -> None:
         config = PipelineConfig(camera_index=0)
         assert config.rotation == 0
+
+    def test_idle_polls_do_not_trigger_capture_failure(self) -> None:
+        # idle が失敗カウントされるなら 30 未満で CaptureFailed になる。ここでは 50 回
+        # idle させてから EndOfStream に落ちるので、正常終了 (exit 0) になるはず。
+        source = SyphonSource(client=IdleThenEndClient(idle_polls=50), pump=FakeRunLoopPump())
+        config = PipelineConfig(camera_index=0, gate_to_persons=False)
+
+        exit_code = run_pipeline(config, source, RecordingSink(), segmenter=None)
+
+        assert exit_code == 0

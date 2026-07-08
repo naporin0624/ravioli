@@ -40,6 +40,7 @@ from ravioli.core.sink import FrameSink
 MAX_CONSECUTIVE_READ_FAILURES = 30
 FPS_REPORT_INTERVAL_S = 2.0
 SEG_IDLE_WAIT_S = 0.005
+SYPHON_POLL_INTERVAL_S = 0.001
 WORKER_JOIN_TIMEOUT_S = 1.0
 # 既定 0px = PoC5 のタイトな輪郭を優先(2026-07-06 ステークホルダー決定)。
 # フレッシュネス安全マージンが要る場合は --dilate で正の値を指定する。
@@ -118,7 +119,8 @@ def _capture_worker(
                     reason = CaptureEnded()
                     break
                 case FrameIdle():
-                    # Syphon 受信ソースがまだ新フレームを出していない — 失敗でも終了でもない。
+                    # 新フレーム未着は失敗ではない。失敗カウントを触らず短く待って再 poll。
+                    stop.wait(SYPHON_POLL_INTERVAL_S)
                     continue
                 case FrameReadyBgr(frame=frame_bgr):
                     failures = 0
