@@ -187,7 +187,7 @@ def _dshow_device_names() -> list[str]:
     # pygrabber wraps DirectShow's COM interfaces; pyright cannot see them statically,
     # and the package is absent on non-win32 platforms entirely.
     from pygrabber.dshow_graph import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
-        FilterGraph,
+        FilterGraph,  # pyright: ignore[reportUnknownVariableType]
     )
 
     return [

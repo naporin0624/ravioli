@@ -14,7 +14,10 @@ from typing import TYPE_CHECKING, Protocol
 from ravioli.core.frames import RgbaFrame
 
 if TYPE_CHECKING:
-    from syphon import SyphonMetalServer, SyphonServerDirectory
+    from syphon import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
+        SyphonMetalServer,
+        SyphonServerDirectory,
+    )
 
 RUN_LOOP_PUMP_INTERVAL_S = 0.001
 
@@ -75,8 +78,8 @@ class SyphonSink:
         self._run_loop_pump = _make_run_loop_pump()
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
-        from syphon.utils.numpy import (
-            copy_image_to_mtl_texture,  # pyright: ignore[reportMissingTypeStubs]
+        from syphon.utils.numpy import (  # pyright: ignore[reportMissingTypeStubs]
+            copy_image_to_mtl_texture,
         )
 
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
@@ -131,18 +134,14 @@ class SpoutSink:
     RGBA frame upright in a Spout receiver.
     """
 
-    def __init__(
-        self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False
-    ) -> None:
+    def __init__(self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False) -> None:
         self._sender = sender
         self._gl_format = gl_format
         self._invert = invert
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
-        self._sender.sendImage(
-            frame_rgba, width, height, self._gl_format, self._invert, 0
-        )
+        self._sender.sendImage(frame_rgba, width, height, self._gl_format, self._invert, 0)
 
     def close(self) -> None:
         self._sender.releaseSender()

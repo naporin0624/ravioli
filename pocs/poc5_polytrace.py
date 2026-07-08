@@ -466,7 +466,10 @@ def _run_live_publish(args: argparse.Namespace, source: CameraSource) -> int:
         case SyphonSink() as sink:
             pass
         case _ as unreachable:
-            assert_never(unreachable)
+            # On macOS pyright cannot prune the SpoutSink variant here because create_sink
+            # takes platform via a parameter (narrowing is defeated); the arg is genuinely
+            # unreachable at runtime on this platform.
+            assert_never(unreachable)  # pyright: ignore[reportArgumentType]
 
     # Segmenter construction (YOLO weight load) happens inside _run_live_loop and may
     # raise; the Syphon server must be stopped on every path or it stays registered.

@@ -231,9 +231,7 @@ class TestDshowNamesToWebcamInfos:
     def test_single_name_gets_index_zero(self) -> None:
         result = _dshow_names_to_webcam_infos(["OBS Virtual Camera"])
 
-        assert result == [
-            WebcamInfoNamed(index=0, backend="DSHOW", name="OBS Virtual Camera")
-        ]
+        assert result == [WebcamInfoNamed(index=0, backend="DSHOW", name="OBS Virtual Camera")]
 
     def test_order_is_preserved_not_sorted(self) -> None:
         # DirectShow's own enumeration order is the cv2 CAP_DSHOW index order;
