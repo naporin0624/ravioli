@@ -1,6 +1,11 @@
 # ravioli
 
-Webcam face masking with few-shot learned identities, output via Spout/Syphon.
+Syphon-input face masking with few-shot learned identities, output via Spout/Syphon.
+
+映像入力は **Syphon 受信**です(以前の webcam 直接キャプチャから変更)。任意の Syphon サーバー出力
+— 姉妹ツール [gemelli](https://github.com/naporin0624/gemelli)(webcam→Syphon)、OBS、TouchDesigner
+など — を受け取り、人物マスク処理をかけて再び Syphon へ publish します。`gemelli → ravioli` を繋げば
+「webcam → 変換 → マスク → 出力」のパイプラインになります。
 
 ## セットアップ
 
@@ -16,39 +21,45 @@ mise を使わない場合は uv 0.11 系を用意して直接同期します。
 uv sync
 ```
 
-Python 3.12 が必要です(`>=3.12,<3.13`)。Syphon 出力のため実行は macOS を想定しています(Windows は SpoutGL 依存のみ定義済みで未検証)。
+Python 3.12 が必要です(`>=3.12,<3.13`)。Syphon 入出力のため実行は macOS を想定しています(Windows は Spout 入出力とも未対応 — SpoutGL 依存のみ定義済み)。
 
 ## CLI の実行方法
 
 エントリポイントは `ravioli`(実体は `ravioli.cli:app`)。`uv run` 経由で実行します。
 
-### 利用可能な webcam の一覧
+### 利用可能な Syphon 入力ソースの一覧
 
 ```sh
-uv run ravioli --web-cam-list
+uv run ravioli --source-list
 ```
 
-### カメラを指定して起動
+実行中の Syphon サーバーを `[i] アプリ名 / サーバー名` の形式で列挙します。見つからなければ
+`No Syphon sources found.` を出して終了します(先に gemelli / OBS など送信側を起動しておきます)。
+
+### 入力ソースを指定して起動
 
 ```sh
-uv run ravioli 0
+uv run ravioli "gemelli"
 ```
 
-指定したカメラを開き、人物マスク処理をかけた映像を Syphon サーバー(既定名 `ravioli`)へ publish し続けます。停止は `Ctrl+C`。
+位置引数には**受信する Syphon サーバー名**を渡します(`--source-list` に出るサーバー名)。同名が複数
+ある場合は先頭一致。指定したサーバーから映像を受信し、人物マスク処理をかけて Syphon サーバー
+(既定名 `ravioli`)へ publish し続けます。停止は `Ctrl+C`。
 
-### カメラ指定なしで起動(対話選択)
+### ソース指定なしで起動(対話選択)
 
 ```sh
 uv run ravioli
 ```
 
-ターミナルが対話可能(TTY)なら、検出された webcam を矢印キーで選ぶプロンプトが出ます。非 TTY(パイプ実行など)の場合はエラーメッセージを出して終了コード 1 で終わります。
+ターミナルが対話可能(TTY)なら、発見された Syphon ソースを矢印キーで選ぶプロンプトが出ます。非 TTY
+(パイプ実行など)の場合はエラーメッセージを出して終了コード 1 で終わります。
 
 ### オプション
 
 | オプション | 既定値 | 説明 |
 | --- | --- | --- |
-| `--web-cam-list` | — | webcam を列挙して終了 |
+| `--source-list` | — | 利用可能な Syphon 入力ソースを列挙して終了 |
 | `--mode` | `video` | シャードの塗り: `fill` / `wire` / `video` |
 | `--bands` | `8` | 輝度バンド数 (1-8) |
 | `--spread` | `1.0` | 閾値スプレッド (0-2) |
@@ -63,14 +74,13 @@ uv run ravioli
 | `--shade` | `1.0` | シャードごとの明暗バラつきの強さ(0–1)。`0` で完全均一 |
 | `--gate` / `--no-gate` | `--gate` | 検出した人物のみマスク / フレーム全体にエフェクト |
 | `--dilate` | `0` | マスクの膨張半径 (working px、安全マージン) |
-| `--server-name` | `ravioli` | Syphon サーバー名 |
-| `--camera-fps` | `60` | カメラへ要求する fps(ベストエフォート。非対応ならカメラ既定値) |
-| `--render-fps` | `60` | レンダーループの固定 tick レート(カメラ fps とは独立) |
+| `--server-name` | `ravioli` | 出力 Syphon サーバー名 |
+| `--render-fps` | `60` | レンダーループの固定 tick レート(入力の到着レートとは独立) |
 
 例: ワイヤーフレーム表示・フレーム全体・30fps 出力
 
 ```sh
-uv run ravioli 0 --mode wire --no-gate --render-fps 30
+uv run ravioli "gemelli" --mode wire --no-gate --render-fps 30
 ```
 
 ### 動きに関するパラメータの振る舞い
@@ -87,7 +97,7 @@ polytrace は輝度を `--bands` 本のしきい値で輪切りにして輪郭(�
 
 #### `--smooth` — 輪郭の細かい震え(煮え立ち)を抑える
 
-カメラのセンサーノイズで輝度が毎フレーム微妙に揺れるため、輪郭・三角形が細かくチリチリと震えます。`--smooth` は輝度フィールドに時間方向の指数移動平均(`今回の値 × (1 − smooth) + 前回まで × smooth`)を掛けてこのノイズを均します。
+入力映像(カメラ由来のセンサーノイズなど)で輝度が毎フレーム微妙に揺れるため、輪郭・三角形が細かくチリチリと震えます。`--smooth` は輝度フィールドに時間方向の指数移動平均(`今回の値 × (1 − smooth) + 前回まで × smooth`)を掛けてこのノイズを均します。
 
 - `0.0`(既定)— 平滑化なし。従来どおり
 - `0.6` — 震えが目に見えて減る。動きへの追従がほんのわずかに遅れる(残像感はほぼなし)
@@ -107,7 +117,7 @@ polytrace は輝度を `--bands` 本のしきい値で輪切りにして輪郭(�
 #### 組み合わせ例: 動きを全体的に落ち着かせる
 
 ```sh
-uv run ravioli 0 --lfo-depth 0 --smooth 0.6 --effect-fps 15
+uv run ravioli "gemelli" --lfo-depth 0 --smooth 0.6 --effect-fps 15
 ```
 
 脈動なし・震えなし・15Hz のコマ送りシャードになります。
@@ -120,8 +130,8 @@ Syphon クライアント(OBS の Syphon ソース、Magic、TouchDesigner な�
 
 | コード | 意味 |
 | --- | --- |
-| `0` | 正常終了(Ctrl+C 含む) |
-| `1` | カメラのオープン失敗 / 非対応プラットフォーム / 非 TTY でカメラ未指定 / webcam なし |
+| `0` | 正常終了(Ctrl+C / 送信サーバーの retire 含む) |
+| `1` | 指定した Syphon ソース未発見 / 非対応プラットフォーム / 非 TTY でソース未指定 / Syphon ソースなし |
 | `130` | 対話選択のキャンセル |
 
 ## 開発
