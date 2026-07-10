@@ -17,7 +17,6 @@ dependencies = [
     "onnxruntime",
     "syphon-python ; sys_platform == 'darwin'",
     "SpoutGL ; sys_platform == 'win32'",
-    "pygrabber ; sys_platform == 'win32'",
     "pydantic>=2.13.4",
     "mapbox-earcut>=2.0.0",
     "torch>=2.12.1",
@@ -41,7 +40,7 @@ build-backend = "uv_build"
 
 [tool.pyright]
 pythonVersion = "3.12"
-include = ["src", "tests", "pocs"]
+include = ["src", "tests"]
 extraPaths = ["pocs"]
 typeCheckingMode = "standard"
 strict = ["src"]

@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from ravioli.core.frames import RgbaFrame
+from ravioli.core.syphon_runtime import make_run_loop_pump
 
 if TYPE_CHECKING:
-    from syphon import SyphonMetalServer, SyphonServerDirectory
-
-RUN_LOOP_PUMP_INTERVAL_S = 0.001
+    from syphon import (  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
+        SyphonMetalServer,
+    )
 
 
 class MetalTexture(Protocol):
@@ -52,19 +53,6 @@ def _ensure_texture(
     return created
 
 
-def _make_run_loop_pump() -> SyphonServerDirectory:
-    """Build a helper whose update_run_loop() briefly processes pending Cocoa events.
-
-    Syphon discovery uses distributed notifications: without run-loop iterations the
-    server never answers directory announce requests and stays invisible to clients.
-    """
-    from syphon import SyphonServerDirectory  # pyright: ignore[reportMissingTypeStubs]
-
-    pump = SyphonServerDirectory()
-    pump.run_loop_interval = RUN_LOOP_PUMP_INTERVAL_S
-    return pump
-
-
 class SyphonSink:
     """Publishes RGBA frames to a Syphon server, recreating the texture on size change."""
 
@@ -72,11 +60,11 @@ class SyphonSink:
         self._server = server
         self._flip = flip
         self._texture: MetalTexture | None = None
-        self._run_loop_pump = _make_run_loop_pump()
+        self._run_loop_pump = make_run_loop_pump()
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
-        from syphon.utils.numpy import (
-            copy_image_to_mtl_texture,  # pyright: ignore[reportMissingTypeStubs]
+        from syphon.utils.numpy import (  # pyright: ignore[reportMissingTypeStubs]
+            copy_image_to_mtl_texture,
         )
 
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
@@ -88,7 +76,7 @@ class SyphonSink:
         )
         copy_image_to_mtl_texture(frame_rgba, self._texture)
         self._server.publish_frame_texture(self._texture, is_flipped=self._flip)
-        # Required every publish, not just on discovery: see _make_run_loop_pump.
+        # Required every publish, not just on discovery: see syphon_runtime.make_run_loop_pump.
         self._run_loop_pump.update_run_loop()
 
     def close(self) -> None:
@@ -131,18 +119,14 @@ class SpoutSink:
     RGBA frame upright in a Spout receiver.
     """
 
-    def __init__(
-        self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False
-    ) -> None:
+    def __init__(self, sender: SpoutSenderLike, *, gl_format: int, invert: bool = False) -> None:
         self._sender = sender
         self._gl_format = gl_format
         self._invert = invert
 
     def publish(self, frame_rgba: RgbaFrame) -> None:
         height, width = frame_rgba.shape[0], frame_rgba.shape[1]
-        self._sender.sendImage(
-            frame_rgba, width, height, self._gl_format, self._invert, 0
-        )
+        self._sender.sendImage(frame_rgba, width, height, self._gl_format, self._invert, 0)
 
     def close(self) -> None:
         self._sender.releaseSender()

@@ -21,6 +21,7 @@ from cv2.typing import MatLike
 
 from ravioli.core.capture import (
     EndOfStream,
+    FrameIdle,
     FrameReadyBgr,
     FrameSource,
     ReadFailed,
@@ -39,6 +40,7 @@ from ravioli.core.sink import FrameSink
 MAX_CONSECUTIVE_READ_FAILURES = 30
 FPS_REPORT_INTERVAL_S = 2.0
 SEG_IDLE_WAIT_S = 0.005
+SYPHON_POLL_INTERVAL_S = 0.001
 WORKER_JOIN_TIMEOUT_S = 1.0
 # 既定 0px = PoC5 のタイトな輪郭を優先(2026-07-06 ステークホルダー決定)。
 # フレッシュネス安全マージンが要る場合は --dilate で正の値を指定する。
@@ -54,7 +56,7 @@ class SegmenterLike(Protocol):
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    camera_index: int
+    source_name: str = ""
     server_name: str = "ravioli"
     params: PolytraceParams = field(default_factory=PolytraceParams)
     gate_to_persons: bool = True
@@ -116,6 +118,10 @@ def _capture_worker(
                 case EndOfStream():
                     reason = CaptureEnded()
                     break
+                case FrameIdle():
+                    # 新フレーム未着は失敗ではない。失敗カウントを触らず短く待って再 poll。
+                    stop.wait(SYPHON_POLL_INTERVAL_S)
+                    continue
                 case FrameReadyBgr(frame=frame_bgr):
                     failures = 0
                     # 回転はここ(検出より上流)で 1 回だけ。下流は回転を知らない。

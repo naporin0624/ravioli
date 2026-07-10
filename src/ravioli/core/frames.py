@@ -9,6 +9,7 @@ import numpy.typing as npt
 from cv2.typing import MatLike
 
 type BgrFrame = MatLike
+type BgraFrame = npt.NDArray[np.uint8]
 type RgbaFrame = npt.NDArray[np.uint8]
 
 

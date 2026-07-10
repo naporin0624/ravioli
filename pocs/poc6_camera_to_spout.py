@@ -14,7 +14,7 @@ from typing import Annotated
 
 import cv2
 import numpy as np
-import SpoutGL  # pyright: ignore[reportMissingTypeStubs]
+import SpoutGL  # pyright: ignore[reportMissingTypeStubs, reportMissingImports]
 import typer
 
 SENDER_NAME = "poc6-spout"
@@ -44,9 +44,7 @@ def main(
             read_ok, frame_bgr = capture.read()
             if not read_ok:
                 continue
-            rgba = np.ascontiguousarray(
-                cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA), dtype=np.uint8
-            )
+            rgba = np.ascontiguousarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGBA), dtype=np.uint8)
             height, width = rgba.shape[0], rgba.shape[1]
             sent = sender.sendImage(  # pyright: ignore[reportUnknownMemberType]
                 rgba,
@@ -62,8 +60,7 @@ def main(
             now = time.monotonic()
             if now - last_report >= FPS_REPORT_INTERVAL_S:
                 typer.echo(
-                    f"frames={frames} ok_sends={ok_sends} "
-                    f"size={width}x{height} invert={invert}"
+                    f"frames={frames} ok_sends={ok_sends} size={width}x{height} invert={invert}"
                 )
                 last_report = now
     except KeyboardInterrupt:
