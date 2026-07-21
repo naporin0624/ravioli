@@ -3,6 +3,7 @@ import time
 import numpy as np
 import numpy.typing as npt
 import pytest
+import torch
 from cv2.typing import MatLike
 
 from ravioli.core import pipeline as pipeline_module
@@ -13,6 +14,20 @@ from ravioli.core.pipeline import PipelineConfig, run_pipeline, should_publish
 @pytest.fixture(autouse=True)
 def _identity_texture(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ravioli.core.capture._texture_to_bgra", lambda texture: texture)
+
+
+class TestPipelineConfigSegDevice:
+    def test_default_resolves_to_mps_when_available(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+        assert PipelineConfig().seg_device == "mps"
+
+    def test_default_resolves_to_cpu_when_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+        assert PipelineConfig().seg_device == "cpu"
 
 
 class TestShouldPublish:

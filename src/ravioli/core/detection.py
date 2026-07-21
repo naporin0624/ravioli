@@ -64,8 +64,7 @@ class PersonSegmenter:
         # includes padding rows/cols) — without it, combine_person_masks' resize to
         # out_size compresses the mask vertically/horizontally and leaks unmasked
         # strips past the real head/feet extents.
-        # device is passed per predict() call rather than moved once via model.to() —
-        # PoC7 measured the per-call form and confirmed the 2.1-2.9x MPS speedup there.
+        # device is passed per predict() call rather than moved once via model.to().
         result = self._model.predict(  # pyright: ignore[reportUnknownMemberType]
             frame_bgr,
             classes=[PERSON_CLASS_ID],
