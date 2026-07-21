@@ -27,7 +27,7 @@ from ravioli.core.capture import (
     ReadFailed,
     read_frame_bgr,
 )
-from ravioli.core.detection import dilate_mask
+from ravioli.core.detection import SegDevice, dilate_mask
 from ravioli.core.effects.polytrace import (
     PolytraceParams,
     PolytraceState,
@@ -63,6 +63,7 @@ class PipelineConfig:
     mask_dilate_px: int = DEFAULT_MASK_DILATE_PX
     render_fps: float = DEFAULT_RENDER_FPS
     rotation: Rotation = 0
+    seg_device: SegDevice = "cpu"
 
 
 @dataclass(frozen=True)

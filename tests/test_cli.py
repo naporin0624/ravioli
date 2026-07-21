@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 import pytest
+import torch
 from typer.testing import CliRunner
 
 from ravioli.cli import app
@@ -317,3 +318,79 @@ def test_seed_source_defaults_to_index(monkeypatch: pytest.MonkeyPatch) -> None:
     config = captured["config"]
     assert isinstance(config, PipelineConfig)
     assert config.params.seed_source == SeedSource.INDEX
+
+
+def test_device_auto_resolves_to_mps_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["Main"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.seg_device == "mps"
+    assert "seg device: mps" in result.output
+
+
+def test_device_auto_resolves_to_cpu_when_mps_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["Main"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.seg_device == "cpu"
+    assert "seg device: cpu" in result.output
+
+
+def test_device_cpu_explicit_ignores_mps_availability(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["Main", "--device", "cpu"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.seg_device == "cpu"
+
+
+def test_device_mps_explicit_succeeds_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_headless(config: PipelineConfig) -> int:
+        captured["config"] = config
+        return 0
+
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr("ravioli.cli._run_headless", fake_headless)
+    result = runner.invoke(app, ["Main", "--device", "mps"])
+    assert result.exit_code == 0
+    config = captured["config"]
+    assert isinstance(config, PipelineConfig)
+    assert config.seg_device == "mps"
+
+
+def test_device_mps_explicit_exits_1_when_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr("ravioli.cli._run_headless", lambda config: 0)
+    result = runner.invoke(app, ["Main", "--device", "mps"])
+    assert result.exit_code == 1
+    assert "mps" in result.output

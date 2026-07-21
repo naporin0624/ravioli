@@ -28,8 +28,10 @@ from ravioli.core.capture import (
 )
 from ravioli.core.detection import (
     PersonSegmenter,
+    SegDevice,
     combine_person_masks,
     dilate_mask,
+    resolve_seg_device,
 )
 from ravioli.core.frames import (
     BgrFrame,
@@ -72,6 +74,7 @@ __all__ = [
     "PipelineConfig",
     "ReadFailed",
     "RgbaFrame",
+    "SegDevice",
     "SegmenterLike",
     "SinkCreateResult",
     "SyntheticSource",
@@ -92,6 +95,7 @@ __all__ = [
     "read_frame",
     "read_frame_bgr",
     "release_source",
+    "resolve_seg_device",
     "run_pipeline",
     "synthetic_rgba_frame",
 ]

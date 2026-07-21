@@ -76,6 +76,7 @@ uv run ravioli
 | `--dilate` | `0` | マスクの膨張半径 (working px、安全マージン) |
 | `--server-name` | `ravioli` | 出力 Syphon サーバー名 |
 | `--render-fps` | `60` | レンダーループの固定 tick レート(入力の到着レートとは独立) |
+| `--device` | `auto` | セグメンテーション推論デバイス: `auto` / `cpu` / `mps`。`mps` 指定で Apple GPU が使えない場合はエラー終了 |
 
 例: ワイヤーフレーム表示・フレーム全体・30fps 出力
 

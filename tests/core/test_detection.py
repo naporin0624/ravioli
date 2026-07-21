@@ -1,6 +1,8 @@
 import numpy as np
+import pytest
+import torch
 
-from ravioli.core.detection import combine_person_masks, dilate_mask
+from ravioli.core.detection import combine_person_masks, dilate_mask, resolve_seg_device
 
 
 class TestCombinePersonMasks:
@@ -30,6 +32,16 @@ class TestCombinePersonMasks:
         masks[0, :, 3:5] = 1.0
         out = combine_person_masks(masks, out_size=(8, 8))
         assert int(out[:, 0].sum()) > 0
+
+
+class TestResolveSegDevice:
+    def test_returns_mps_when_available(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+        assert resolve_seg_device() == "mps"
+
+    def test_returns_cpu_when_mps_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+        assert resolve_seg_device() == "cpu"
 
 
 class TestDilateMask:

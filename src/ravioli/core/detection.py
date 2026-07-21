@@ -1,5 +1,7 @@
 """Person segmentation (yolo11n-seg) and mask utilities."""
 
+from typing import Literal
+
 import cv2
 import numpy as np
 import numpy.typing as npt
@@ -11,6 +13,15 @@ PERSON_CLASS_ID = 0
 MASK_BINARY_THRESHOLD = 0.5
 SEG_MODEL_PATH = "yolo11n-seg.pt"
 MASK_ASPECT_TOLERANCE = 0.02
+
+SegDevice = Literal["cpu", "mps"]
+
+
+def resolve_seg_device() -> SegDevice:
+    """Apple GPU (MPS) が使えるならそれを、なければ CPU を返す。"""
+    if not torch.backends.mps.is_available():
+        return "cpu"
+    return "mps"
 
 
 def combine_person_masks(
@@ -43,8 +54,9 @@ def dilate_mask(mask: npt.NDArray[np.uint8], radius_px: int) -> npt.NDArray[np.u
 class PersonSegmenter:
     """yolo11n-seg の person セグメンテーション。初回 predict でモデルを自動 DL する。"""
 
-    def __init__(self, model_path: str = SEG_MODEL_PATH) -> None:
+    def __init__(self, model_path: str = SEG_MODEL_PATH, *, device: SegDevice) -> None:
         self._model = YOLO(model_path)
+        self._device = device
 
     def person_mask(self, frame_bgr: MatLike, out_size: tuple[int, int]) -> npt.NDArray[np.uint8]:
         # retina_masks=True asks ultralytics to upsample masks.data to the ORIGINAL
@@ -52,8 +64,14 @@ class PersonSegmenter:
         # includes padding rows/cols) — without it, combine_person_masks' resize to
         # out_size compresses the mask vertically/horizontally and leaks unmasked
         # strips past the real head/feet extents.
+        # device is passed per predict() call rather than moved once via model.to() —
+        # PoC7 measured the per-call form and confirmed the 2.1-2.9x MPS speedup there.
         result = self._model.predict(  # pyright: ignore[reportUnknownMemberType]
-            frame_bgr, classes=[PERSON_CLASS_ID], retina_masks=True, verbose=False
+            frame_bgr,
+            classes=[PERSON_CLASS_ID],
+            retina_masks=True,
+            verbose=False,
+            device=self._device,
         )[0]
         if result.masks is None:
             width, height = out_size

@@ -1,6 +1,8 @@
 """ravioli CLI: Syphon source listing and the headless mask pipeline."""
 
 import sys
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Annotated, assert_never
 
 import typer
@@ -8,6 +10,7 @@ import typer
 from ravioli.core import (
     PersonSegmenter,
     PipelineConfig,
+    SegDevice,
     SyphonNotFound,
     SyphonSource,
     UnsupportedPlatform,
@@ -15,6 +18,7 @@ from ravioli.core import (
     list_syphon_servers,
     open_syphon_source,
     release_source,
+    resolve_seg_device,
     run_pipeline,
 )
 from ravioli.core.effects.polytrace import (
@@ -53,6 +57,43 @@ from ravioli.source_select import (
 app = typer.Typer(add_completion=False)
 
 DEFAULT_SERVER_NAME = "ravioli"
+
+
+class DeviceOption(StrEnum):
+    AUTO = "auto"
+    CPU = "cpu"
+    MPS = "mps"
+
+
+DEFAULT_DEVICE_OPTION = DeviceOption.AUTO
+
+
+@dataclass(frozen=True)
+class DeviceReady:
+    device: SegDevice
+
+
+@dataclass(frozen=True)
+class DeviceUnavailable:
+    requested: DeviceOption
+
+
+DeviceResolution = DeviceReady | DeviceUnavailable
+
+
+def resolve_cli_device(option: DeviceOption) -> DeviceResolution:
+    """auto は自動解決に委ね、mps 明示指定は不可なら黙って CPU に落とさずエラーにする。"""
+    match option:
+        case DeviceOption.AUTO:
+            return DeviceReady(device=resolve_seg_device())
+        case DeviceOption.CPU:
+            return DeviceReady(device="cpu")
+        case DeviceOption.MPS:
+            if resolve_seg_device() != "mps":
+                return DeviceUnavailable(requested=option)
+            return DeviceReady(device="mps")
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def parse_rotation(value: int) -> Rotation:
@@ -95,7 +136,9 @@ def _run_headless(config: PipelineConfig) -> int:
             case _ as unreachable:
                 assert_never(unreachable)
         try:
-            segmenter = PersonSegmenter() if config.gate_to_persons else None
+            segmenter = (
+                PersonSegmenter(device=config.seg_device) if config.gate_to_persons else None
+            )
             return run_pipeline(config, source, sink, segmenter)
         finally:
             sink.close()
@@ -161,6 +204,10 @@ def main(
         int,
         typer.Option(help="Clockwise camera rotation in degrees: 0, 90, 180, or 270."),
     ] = 0,
+    device: Annotated[
+        DeviceOption,
+        typer.Option(help="Segmentation inference device: auto / cpu / mps."),
+    ] = DEFAULT_DEVICE_OPTION,
 ) -> None:
     """Run the person-masking pipeline headless, receiving from a Syphon source and
     publishing to Syphon until Ctrl+C.
@@ -195,6 +242,16 @@ def main(
     else:
         resolved_source_name = source
     rotation = parse_rotation(rotate)
+    device_resolution = resolve_cli_device(device)
+    match device_resolution:
+        case DeviceUnavailable(requested=requested):
+            typer.echo(f"requested device not available: {requested.value}", err=True)
+            raise typer.Exit(code=1)
+        case DeviceReady(device=resolved_device):
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    typer.echo(f"seg device: {resolved_device}")
     params = PolytraceParams(
         bands=bands,
         spread=spread,
@@ -217,5 +274,6 @@ def main(
         mask_dilate_px=dilate,
         render_fps=render_fps,
         rotation=rotation,
+        seg_device=resolved_device,
     )
     raise typer.Exit(code=_run_headless(config))
